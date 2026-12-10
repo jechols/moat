@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -381,5 +383,101 @@ func TestGetPersonVendorJSON(t *testing.T) {
 
 	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "json") {
 		t.Errorf("Expected JSON for application/vnd.orcid+json, got Content-Type %q", ct)
+	}
+}
+
+// assertORCIDXML checks that body is XML rooted at {space}local whose elements
+// are all in ORCID namespaces. Go's decoder reports an undeclared prefix such
+// as "work:" as the namespace "work", so this also catches unbound prefixes,
+// which strict parsers (like JAXB's) reject outright.
+func assertORCIDXML(t *testing.T, body []byte, space, local string) {
+	t.Helper()
+	d := xml.NewDecoder(bytes.NewReader(body))
+	sawRoot := false
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("Invalid XML: %v\n%s", err, body)
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if !sawRoot {
+			sawRoot = true
+			if se.Name.Space != space || se.Name.Local != local {
+				t.Errorf("Expected root {%s}%s, got {%s}%s", space, local, se.Name.Space, se.Name.Local)
+			}
+		}
+		if !strings.HasPrefix(se.Name.Space, "http://www.orcid.org/ns/") {
+			t.Errorf("Element %q has namespace %q, want an ORCID namespace", se.Name.Local, se.Name.Space)
+		}
+	}
+	if !sawRoot {
+		t.Fatalf("No root element in XML: %s", body)
+	}
+}
+
+func TestActivityAndSearchXMLNamespaces(t *testing.T) {
+	tests := []struct {
+		path, space, local string
+	}{
+		{"/v3.0/0000-0001-2345-6789/person", "http://www.orcid.org/ns/person", "person"},
+		{"/v3.0/0000-0001-2345-6789/work/123", "http://www.orcid.org/ns/work", "work"},
+		{"/v3.0/0000-0001-2345-6789/employment/123", "http://www.orcid.org/ns/employment", "employment"},
+		{"/v3.0/search?q=test", "http://www.orcid.org/ns/search", "search"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			req := httptest.NewRequest("GET", tt.path, nil)
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("Expected status OK, got %v", w.Code)
+			}
+			assertORCIDXML(t, w.Body.Bytes(), tt.space, tt.local)
+		})
+	}
+}
+
+func TestGetWorkXMLFields(t *testing.T) {
+	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/work/123", nil)
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+
+	// Decode with a struct written from ORCID's work sample, independent of
+	// the handler's own struct. (Namespaces are checked by assertORCIDXML;
+	// encoding/xml cannot put them in a>b paths.)
+	var work struct {
+		PutCode int    `xml:"put-code,attr"`
+		Title   string `xml:"title>title"`
+		Type    string `xml:"http://www.orcid.org/ns/work type"`
+		Year    string `xml:"publication-date>year"`
+	}
+	if err := xml.Unmarshal(w.Body.Bytes(), &work); err != nil {
+		t.Fatalf("Failed to unmarshal work XML: %v", err)
+	}
+	if work.PutCode != 123 || work.Title == "" || work.Type != "journal-article" || work.Year == "" {
+		t.Errorf("Unexpected work fields: %+v\n%s", work, w.Body.String())
+	}
+}
+
+func TestSearchXMLNumFound(t *testing.T) {
+	req := httptest.NewRequest("GET", "/v3.0/search?q=test", nil)
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+
+	var search struct {
+		NumFound int      `xml:"num-found,attr"`
+		Paths    []string `xml:"result>orcid-identifier>path"`
+	}
+	if err := xml.Unmarshal(w.Body.Bytes(), &search); err != nil {
+		t.Fatalf("Failed to unmarshal search XML: %v", err)
+	}
+	if search.NumFound != 1 || len(search.Paths) != 1 || search.Paths[0] != "0000-0001-2345-6789" {
+		t.Errorf("Unexpected search result: %+v\n%s", search, w.Body.String())
 	}
 }

@@ -54,19 +54,21 @@ type TokenResponse struct {
 // OrcidRecord represents the root of the record response
 type OrcidRecord struct {
 	XMLName         xml.Name        `json:"-" xml:"record"`
-	OrcidIdentifier OrcidIdentifier `json:"orcid-identifier" xml:"orcid-identifier"`
+	OrcidIdentifier OrcidIdentifier `json:"orcid-identifier" xml:"http://www.orcid.org/ns/common orcid-identifier"`
 	Person          models.Person   `json:"person" xml:"person"`
 	Activities      Activities      `json:"activities-summary" xml:"activities-summary"`
 }
 
 type OrcidIdentifier struct {
-	Uri  string `json:"uri" xml:"uri"`
-	Path string `json:"path" xml:"path"`
-	Host string `json:"host" xml:"host"`
+	Uri  string `json:"uri" xml:"http://www.orcid.org/ns/common uri"`
+	Path string `json:"path" xml:"http://www.orcid.org/ns/common path"`
+	Host string `json:"host" xml:"http://www.orcid.org/ns/common host"`
 }
 
+// Value is a string that ORCID's JSON wraps in {"value": ...} but its XML
+// writes as plain element text.
 type Value struct {
-	Value string `json:"value" xml:"value"`
+	Value string `json:"value" xml:",chardata"`
 }
 
 type Activities struct {
@@ -105,11 +107,18 @@ type EmploymentSummary struct {
 }
 
 type Org struct {
-	Name string `json:"name" xml:"name"`
+	Name    string      `json:"name" xml:"http://www.orcid.org/ns/common name"`
+	Address *OrgAddress `json:"address,omitempty" xml:"http://www.orcid.org/ns/common address,omitempty"`
+}
+
+type OrgAddress struct {
+	City    string `json:"city" xml:"http://www.orcid.org/ns/common city"`
+	Region  string `json:"region,omitempty" xml:"http://www.orcid.org/ns/common region,omitempty"`
+	Country string `json:"country" xml:"http://www.orcid.org/ns/common country"`
 }
 
 type Title struct {
-	Title Value `json:"title" xml:"title"`
+	Title Value `json:"title" xml:"http://www.orcid.org/ns/common title"`
 }
 
 type LastModified struct {
@@ -118,13 +127,13 @@ type LastModified struct {
 
 // SearchResponse represents a search result
 type SearchResponse struct {
-	XMLName  xml.Name       `json:"-" xml:"search:search"`
-	Result   []SearchResult `json:"result" xml:"result"`
-	NumFound int            `json:"num-found" xml:"num-found"`
+	XMLName  xml.Name       `json:"-" xml:"http://www.orcid.org/ns/search search"`
+	Result   []SearchResult `json:"result" xml:"http://www.orcid.org/ns/search result"`
+	NumFound int            `json:"num-found" xml:"num-found,attr"`
 }
 
 type SearchResult struct {
-	OrcidIdentifier OrcidIdentifier `json:"orcid-identifier" xml:"orcid-identifier"`
+	OrcidIdentifier OrcidIdentifier `json:"orcid-identifier" xml:"http://www.orcid.org/ns/common orcid-identifier"`
 }
 
 // --- In-Memory Store ---
@@ -421,15 +430,15 @@ func handleGetPerson(w http.ResponseWriter, r *http.Request) {
 
 // Helper struct for generic responses (needs XML tags too)
 type GenericWorkResponse struct {
-	XMLName         xml.Name `json:"-" xml:"work:work"`
-	Type            string   `json:"type" xml:"type"`
-	PutCode         int      `json:"put-code" xml:"put-code"`
-	Title           Title    `json:"title" xml:"title"`
-	PublicationDate DateYear `json:"publication-date" xml:"publication-date"`
+	XMLName         xml.Name `json:"-" xml:"http://www.orcid.org/ns/work work"`
+	PutCode         int      `json:"put-code" xml:"put-code,attr"`
+	Title           Title    `json:"title" xml:"http://www.orcid.org/ns/work title"`
+	Type            string   `json:"type" xml:"http://www.orcid.org/ns/work type"`
+	PublicationDate DateYear `json:"publication-date" xml:"http://www.orcid.org/ns/common publication-date"`
 }
 
 type DateYear struct {
-	Year Value `json:"year" xml:"year"`
+	Year Value `json:"year" xml:"http://www.orcid.org/ns/common year"`
 }
 
 func handleGetWork(w http.ResponseWriter, r *http.Request) {
@@ -438,7 +447,7 @@ func handleGetWork(w http.ResponseWriter, r *http.Request) {
 	putCode, _ := strconv.Atoi(r.PathValue("putCode"))
 
 	response := GenericWorkResponse{
-		Type:    "work",
+		Type:    "journal-article",
 		PutCode: putCode,
 		Title: Title{
 			Title: Value{Value: "Retrieved Mock Work"},
@@ -494,12 +503,12 @@ func handlePutWork(w http.ResponseWriter, r *http.Request) {
 
 // Helper structs for employment
 type GenericEmploymentResponse struct {
-	XMLName        xml.Name `json:"-" xml:"employment:employment"`
-	PutCode        int      `json:"put-code" xml:"put-code"`
-	DepartmentName string   `json:"department-name" xml:"department-name"`
-	RoleTitle      string   `json:"role-title" xml:"role-title"`
-	Organization   Org      `json:"organization" xml:"organization"`
-	StartDate      DateYear `json:"start-date" xml:"start-date"`
+	XMLName        xml.Name `json:"-" xml:"http://www.orcid.org/ns/employment employment"`
+	PutCode        int      `json:"put-code" xml:"put-code,attr"`
+	DepartmentName string   `json:"department-name" xml:"http://www.orcid.org/ns/common department-name"`
+	RoleTitle      string   `json:"role-title" xml:"http://www.orcid.org/ns/common role-title"`
+	StartDate      DateYear `json:"start-date" xml:"http://www.orcid.org/ns/common start-date"`
+	Organization   Org      `json:"organization" xml:"http://www.orcid.org/ns/common organization"`
 }
 
 func handleGetEmployment(w http.ResponseWriter, r *http.Request) {
@@ -509,7 +518,7 @@ func handleGetEmployment(w http.ResponseWriter, r *http.Request) {
 		PutCode:        putCode,
 		DepartmentName: "Mock Department",
 		RoleTitle:      "Mock Researcher",
-		Organization:   Org{Name: "Mock Org"},
+		Organization:   Org{Name: "Mock Org", Address: &OrgAddress{City: "Mock City", Country: "US"}},
 		StartDate: DateYear{
 			Year: Value{Value: "2020"},
 		},
@@ -670,7 +679,7 @@ func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 								PutCode:        789012,
 								DepartmentName: "Mock Department",
 								RoleTitle:      "Mock Researcher",
-								Organization:   Org{Name: "Mock University"},
+								Organization:   Org{Name: "Mock University", Address: &OrgAddress{City: "Mock City", Country: "US"}},
 							},
 						},
 					},
