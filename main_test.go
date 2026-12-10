@@ -154,13 +154,13 @@ func TestHandleGetRecord(t *testing.T) {
 		t.Errorf("Expected status OK, got %v", w.Code)
 	}
 
-	var rec OrcidRecord
+	var rec models.Record
 	if err := json.NewDecoder(w.Body).Decode(&rec); err != nil {
 		t.Errorf("Failed to decode response: %v", err)
 	}
 
-	if rec.OrcidIdentifier.Path != orcid {
-		t.Errorf("Expected ORCID %s, got %s", orcid, rec.OrcidIdentifier.Path)
+	if rec.OrcidIdentifier == nil || rec.OrcidIdentifier.Path != orcid {
+		t.Errorf("Expected ORCID %s, got %+v", orcid, rec.OrcidIdentifier)
 	}
 }
 
@@ -371,6 +371,7 @@ func TestActivityAndSearchXMLNamespaces(t *testing.T) {
 	tests := []struct {
 		path, space, local string
 	}{
+		{"/v3.0/0000-0001-2345-6789/record", "http://www.orcid.org/ns/record", "record"},
 		{"/v3.0/0000-0001-2345-6789/person", "http://www.orcid.org/ns/person", "person"},
 		{"/v3.0/0000-0001-2345-6789/work/123", "http://www.orcid.org/ns/work", "work"},
 		{"/v3.0/0000-0001-2345-6789/employment/123", "http://www.orcid.org/ns/employment", "employment"},
@@ -523,31 +524,7 @@ func TestErrorBodies(t *testing.T) {
 // TestGetPersonJSONShape reads /person as untyped JSON, so it checks ORCID's
 // key names and value wrapping rather than round-tripping through our structs.
 func TestGetPersonJSONShape(t *testing.T) {
-	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/person", nil)
-	req.Header.Set("Accept", "application/vnd.orcid+json")
-	w := httptest.NewRecorder()
-	setupRouter().ServeHTTP(w, req)
-
-	var person map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &person); err != nil {
-		t.Fatalf("Failed to decode person JSON: %v\n%s", err, w.Body.String())
-	}
-	get := func(v any, path ...any) any {
-		for _, p := range path {
-			switch p := p.(type) {
-			case string:
-				m, _ := v.(map[string]any)
-				v = m[p]
-			case int:
-				l, _ := v.([]any)
-				if p >= len(l) {
-					return nil
-				}
-				v = l[p]
-			}
-		}
-		return v
-	}
+	person := getJSON(t, "/v3.0/0000-0001-2345-6789/person")
 
 	checks := []struct {
 		path []any
@@ -565,14 +542,79 @@ func TestGetPersonJSONShape(t *testing.T) {
 		{[]any{"researcher-urls", "researcher-url", 0, "url", "value"}, "https://sofia.garcia.mock"},
 	}
 	for _, c := range checks {
-		if got := get(person, c.path...); got != c.want {
+		if got := jsonAt(person, c.path...); got != c.want {
 			t.Errorf("%v = %#v, want %#v", c.path, got, c.want)
 		}
 	}
-	if _, ok := get(person, "name", "created-date", "value").(float64); !ok {
-		t.Errorf("Expected name.created-date to be {\"value\": <epoch millis>}, got %#v", get(person, "name", "created-date"))
+	if _, ok := jsonAt(person, "name", "created-date", "value").(float64); !ok {
+		t.Errorf("Expected name.created-date to be {\"value\": <epoch millis>}, got %#v", jsonAt(person, "name", "created-date"))
 	}
 	if _, ok := person["XMLName"]; ok {
 		t.Error("JSON should not include Go's XMLName field")
+	}
+}
+
+// getJSON fetches path as JSON and decodes it without our structs.
+func getJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET %s: expected status OK, got %d", path, w.Code)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatalf("GET %s: failed to decode JSON: %v\n%s", path, err, w.Body.String())
+	}
+	return v
+}
+
+// jsonAt follows a path of object keys (strings) and list indexes (ints).
+func jsonAt(v any, path ...any) any {
+	for _, p := range path {
+		switch p := p.(type) {
+		case string:
+			m, _ := v.(map[string]any)
+			v = m[p]
+		case int:
+			l, _ := v.([]any)
+			if p >= len(l) {
+				return nil
+			}
+			v = l[p]
+		}
+	}
+	return v
+}
+
+func TestGetRecordJSONShape(t *testing.T) {
+	rec := getJSON(t, "/v3.0/0000-0001-2345-6789/record")
+
+	work := []any{"activities-summary", "works", "group", 0, "work-summary", 0}
+	employment := []any{"activities-summary", "employments", "affiliation-group", 0, "summaries", 0, "employment-summary"}
+	checks := []struct {
+		path []any
+		want any
+	}{
+		{[]any{"path"}, "/0000-0001-2345-6789"},
+		{[]any{"orcid-identifier", "path"}, "0000-0001-2345-6789"},
+		{[]any{"preferences", "locale"}, "en"},
+		{[]any{"history", "claimed"}, true},
+		{[]any{"person", "name", "given-names", "value"}, "Sofia"},
+		{append(work, "put-code"), float64(123456)},
+		{append(work, "title", "title", "value"), "Mock Paper Title"},
+		{append(work, "type"), "journal-article"},
+		{append(work, "publication-date", "year", "value"), "2023"},
+		{append(employment, "put-code"), float64(789012)},
+		{append(employment, "role-title"), "Mock Researcher"},
+		{append(employment, "organization", "name"), "Mock University"},
+		{append(employment, "start-date", "year", "value"), "2020"},
+	}
+	for _, c := range checks {
+		if got := jsonAt(rec, c.path...); got != c.want {
+			t.Errorf("%v = %#v, want %#v", c.path, got, c.want)
+		}
 	}
 }

@@ -51,14 +51,6 @@ type TokenResponse struct {
 	ORCID        string `json:"orcid"`
 }
 
-// OrcidRecord represents the root of the record response
-type OrcidRecord struct {
-	XMLName         xml.Name        `json:"-" xml:"record"`
-	OrcidIdentifier OrcidIdentifier `json:"orcid-identifier" xml:"http://www.orcid.org/ns/common orcid-identifier"`
-	Person          models.Person   `json:"person" xml:"person"`
-	Activities      Activities      `json:"activities-summary" xml:"activities-summary"`
-}
-
 type OrcidIdentifier struct {
 	Uri  string `json:"uri" xml:"http://www.orcid.org/ns/common uri"`
 	Path string `json:"path" xml:"http://www.orcid.org/ns/common path"`
@@ -69,41 +61,6 @@ type OrcidIdentifier struct {
 // writes as plain element text.
 type Value struct {
 	Value string `json:"value" xml:",chardata"`
-}
-
-type Activities struct {
-	Works      WorkSummaryGroup       `json:"works" xml:"works"`
-	Employment EmploymentSummaryGroup `json:"employments" xml:"employments"`
-}
-
-type WorkSummaryGroup struct {
-	Group []WorkGroup `json:"group" xml:"group"`
-}
-
-type WorkGroup struct {
-	WorkSummary []WorkSummary `json:"work-summary" xml:"work-summary"`
-}
-
-type WorkSummary struct {
-	PutCode      int          `json:"put-code" xml:"put-code"`
-	Title        Title        `json:"title" xml:"title"`
-	Type         string       `json:"type" xml:"type"`
-	LastModified LastModified `json:"last-modified-date" xml:"last-modified-date"`
-}
-
-type EmploymentSummaryGroup struct {
-	AffiliationGroup []AffiliationGroup `json:"affiliation-group" xml:"affiliation-group"`
-}
-
-type AffiliationGroup struct {
-	Summaries []EmploymentSummary `json:"employment-summary" xml:"employment-summary"`
-}
-
-type EmploymentSummary struct {
-	PutCode        int    `json:"put-code" xml:"put-code"`
-	DepartmentName string `json:"department-name" xml:"department-name"`
-	RoleTitle      string `json:"role-title" xml:"role-title"`
-	Organization   Org    `json:"organization" xml:"organization"`
 }
 
 type Org struct {
@@ -119,10 +76,6 @@ type OrgAddress struct {
 
 type Title struct {
 	Title Value `json:"title" xml:"http://www.orcid.org/ns/common title"`
-}
-
-type LastModified struct {
-	Value int64 `json:"value" xml:"value"` // Unix timestamp
 }
 
 // SearchResponse represents a search result
@@ -142,7 +95,7 @@ var (
 	// Store works and employments by ORCID -> PutCode -> Data
 	// For simplicity, we store raw JSON bytes to mock persistence
 	dataStore   = make(map[string]map[string]map[int][]byte)
-	personStore = make(map[string]OrcidRecord)
+	personStore = make(map[string]*models.Record)
 	storeMutex  sync.RWMutex
 
 	// Version is injected at build time
@@ -584,7 +537,7 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 	writeResponse(w, r, resp)
 }
 
-func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
+func createMockRecord(orcid, givenName, familyName, bio string) *models.Record {
 	now := models.NewDate(time.Now())
 	yes := true
 	source := &models.Source{
@@ -640,37 +593,75 @@ func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 		},
 	}
 
-	return OrcidRecord{
-		OrcidIdentifier: OrcidIdentifier{
+	putCode := func(n int64) *int64 { return &n }
+
+	return &models.Record{
+		Path: "/" + orcid,
+		OrcidIdentifier: &models.OrcidId{
 			Uri:  fmt.Sprintf("https://orcid.org/%s", orcid),
 			Path: orcid,
 			Host: "orcid.org",
 		},
-		Person: person,
-		Activities: Activities{
-			Works: WorkSummaryGroup{
-				Group: []WorkGroup{
+		Preferences: &models.Preferences{Locale: "en"},
+		History: &models.History{
+			CreationMethod:       "API",
+			SubmissionDate:       now,
+			LastModifiedDate:     now,
+			Claimed:              &yes,
+			VerifiedEmail:        &yes,
+			VerifiedPrimaryEmail: &yes,
+		},
+		Person: &person,
+		ActivitiesSummary: &models.ActivitiesSummary{
+			Path:             "/" + orcid + "/activities",
+			LastModifiedDate: now,
+			Employments: &models.Employments{
+				Path:             "/" + orcid + "/employments",
+				LastModifiedDate: now,
+				Groups: []*models.EmploymentGroup{
 					{
-						WorkSummary: []WorkSummary{
+						LastModifiedDate: now,
+						ExternalIds:      &models.ExternalIds{},
+						Summaries: []*models.EmploymentSummary{
 							{
-								PutCode:      123456,
-								Title:        Title{Title: Value{Value: "Mock Paper Title"}},
-								Type:         "journal-article",
-								LastModified: LastModified{Value: time.Now().UnixMilli()},
+								PutCode:          putCode(789012),
+								Path:             "/" + orcid + "/employment/789012",
+								Visibility:       "public",
+								DisplayIndex:     "0",
+								CreatedDate:      now,
+								LastModifiedDate: now,
+								Source:           source,
+								DepartmentName:   "Mock Department",
+								RoleTitle:        "Mock Researcher",
+								StartDate:        &models.FuzzyDate{Year: &models.Value{Value: "2020"}},
+								Organization: &models.Organization{
+									Name:    "Mock University",
+									Address: &models.OrganizationAddress{City: "Mock City", Country: "US"},
+								},
 							},
 						},
 					},
 				},
 			},
-			Employment: EmploymentSummaryGroup{
-				AffiliationGroup: []AffiliationGroup{
+			Works: &models.Works{
+				Path:             "/" + orcid + "/works",
+				LastModifiedDate: now,
+				Groups: []*models.WorkGroup{
 					{
-						Summaries: []EmploymentSummary{
+						LastModifiedDate: now,
+						ExternalIds:      &models.ExternalIds{},
+						Summaries: []*models.WorkSummary{
 							{
-								PutCode:        789012,
-								DepartmentName: "Mock Department",
-								RoleTitle:      "Mock Researcher",
-								Organization:   Org{Name: "Mock University", Address: &OrgAddress{City: "Mock City", Country: "US"}},
+								PutCode:          putCode(123456),
+								Path:             "/" + orcid + "/work/123456",
+								Visibility:       "public",
+								DisplayIndex:     "0",
+								CreatedDate:      now,
+								LastModifiedDate: now,
+								Source:           source,
+								Title:            &models.WorkTitle{Title: &models.Value{Value: "Mock Paper Title"}},
+								Type:             "journal-article",
+								PublicationDate:  &models.FuzzyDate{Year: &models.Value{Value: "2023"}},
 							},
 						},
 					},

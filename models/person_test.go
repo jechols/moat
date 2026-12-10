@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -72,13 +73,14 @@ func TestEmailsRoundTrip(t *testing.T) {
 
 // assertXMLEqual compares two XML byte slices for semantic equality.
 // It ignores whitespace, attribute order, and namespace prefixes (by resolving them).
-func assertXMLEqual(xml1, xml2 []byte) error {
+// Elements named in skip are left out of both documents, with their contents.
+func assertXMLEqual(xml1, xml2 []byte, skip ...xml.Name) error {
 	d1 := xml.NewDecoder(bytes.NewReader(xml1))
 	d2 := xml.NewDecoder(bytes.NewReader(xml2))
 
 	for {
-		tok1, err1 := nextSignificantToken(d1)
-		tok2, err2 := nextSignificantToken(d2)
+		tok1, err1 := nextSignificantToken(d1, skip)
+		tok2, err2 := nextSignificantToken(d2, skip)
 
 		if err1 == io.EOF && err2 == io.EOF {
 			return nil
@@ -99,7 +101,7 @@ func assertXMLEqual(xml1, xml2 []byte) error {
 	}
 }
 
-func nextSignificantToken(d *xml.Decoder) (xml.Token, error) {
+func nextSignificantToken(d *xml.Decoder, skip []xml.Name) (xml.Token, error) {
 	for {
 		tok, err := d.Token()
 		if err != nil {
@@ -108,6 +110,14 @@ func nextSignificantToken(d *xml.Decoder) (xml.Token, error) {
 		switch t := tok.(type) {
 		case xml.Comment, xml.ProcInst, xml.Directive:
 			continue
+		case xml.StartElement:
+			if slices.Contains(skip, t.Name) {
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			return t, nil
 		case xml.CharData:
 			if len(bytes.TrimSpace(t)) == 0 {
 				continue

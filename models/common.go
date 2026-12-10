@@ -94,3 +94,38 @@ type Source struct {
 
 // SourceName is the display name of a source.
 type SourceName = Value
+
+// FuzzyDate is a date that may have only a year, or a year and month.
+type FuzzyDate struct {
+	Year  *Value `xml:"http://www.orcid.org/ns/common year" json:"year"`
+	Month *Value `xml:"http://www.orcid.org/ns/common month" json:"month"`
+	Day   *Value `xml:"http://www.orcid.org/ns/common day" json:"day"`
+}
+
+type ExternalIds struct {
+	ExternalIds []*ExternalId `xml:"http://www.orcid.org/ns/common external-id" json:"external-id"`
+}
+
+type ExternalId struct {
+	Type         string `xml:"http://www.orcid.org/ns/common external-id-type" json:"external-id-type,omitempty"`
+	Value        string `xml:"http://www.orcid.org/ns/common external-id-value" json:"external-id-value,omitempty"`
+	Url          *Value `xml:"http://www.orcid.org/ns/common external-id-url" json:"external-id-url"`
+	Relationship string `xml:"http://www.orcid.org/ns/common external-id-relationship,omitempty" json:"external-id-relationship,omitempty"`
+}
+
+type Organization struct {
+	Name                      string                     `xml:"http://www.orcid.org/ns/common name" json:"name,omitempty"`
+	Address                   *OrganizationAddress       `xml:"http://www.orcid.org/ns/common address" json:"address"`
+	DisambiguatedOrganization *DisambiguatedOrganization `xml:"http://www.orcid.org/ns/common disambiguated-organization" json:"disambiguated-organization"`
+}
+
+type OrganizationAddress struct {
+	City    string `xml:"http://www.orcid.org/ns/common city" json:"city,omitempty"`
+	Region  string `xml:"http://www.orcid.org/ns/common region,omitempty" json:"region,omitempty"`
+	Country string `xml:"http://www.orcid.org/ns/common country" json:"country,omitempty"`
+}
+
+type DisambiguatedOrganization struct {
+	Identifier string `xml:"http://www.orcid.org/ns/common disambiguated-organization-identifier" json:"disambiguated-organization-identifier,omitempty"`
+	Source     string `xml:"http://www.orcid.org/ns/common disambiguation-source" json:"disambiguation-source,omitempty"`
+}
