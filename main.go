@@ -120,12 +120,14 @@ func setupRouter() http.Handler {
 	mux.HandleFunc("GET /v3.0/{orcid}/person", handleGetPerson)
 
 	// 3. Works (GET, POST, PUT, DELETE)
+	mux.HandleFunc("GET /v3.0/{orcid}/works", handleGetWorks)
 	mux.HandleFunc("GET /v3.0/{orcid}/work/{putCode}", handleGetWork)
 	mux.HandleFunc("POST /v3.0/{orcid}/work", handlePostWork)
 	mux.HandleFunc("PUT /v3.0/{orcid}/work/{putCode}", handlePutWork)
 	mux.HandleFunc("DELETE /v3.0/{orcid}/work/{putCode}", handleDeleteActivity)
 
 	// 4. Employment (GET, POST, PUT, DELETE)
+	mux.HandleFunc("GET /v3.0/{orcid}/employments", handleGetEmployments)
 	mux.HandleFunc("GET /v3.0/{orcid}/employment/{putCode}", handleGetEmployment)
 	mux.HandleFunc("POST /v3.0/{orcid}/employment", handlePostEmployment)
 	mux.HandleFunc("PUT /v3.0/{orcid}/employment/{putCode}", handlePutEmployment)
@@ -337,34 +339,42 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
-func handleGetRecord(w http.ResponseWriter, r *http.Request) {
-	orcid := r.PathValue("orcid")
-
+// lookupRecord finds the seeded record for the request's {orcid}, or sends
+// ORCID's 404 error and returns nil.
+func lookupRecord(w http.ResponseWriter, r *http.Request) *models.Record {
 	storeMutex.RLock()
-	record, ok := personStore[orcid]
+	record, ok := personStore[r.PathValue("orcid")]
 	storeMutex.RUnlock()
 
 	if !ok {
 		writeError(w, r, http.StatusNotFound, "The resource was not found.")
-		return
+		return nil
 	}
+	return record
+}
 
-	writeResponse(w, r, record)
+func handleGetRecord(w http.ResponseWriter, r *http.Request) {
+	if record := lookupRecord(w, r); record != nil {
+		writeResponse(w, r, record)
+	}
 }
 
 func handleGetPerson(w http.ResponseWriter, r *http.Request) {
-	orcid := r.PathValue("orcid")
-
-	storeMutex.RLock()
-	record, ok := personStore[orcid]
-	storeMutex.RUnlock()
-
-	if !ok {
-		writeError(w, r, http.StatusNotFound, "The resource was not found.")
-		return
+	if record := lookupRecord(w, r); record != nil {
+		writeResponse(w, r, record.Person)
 	}
+}
 
-	writeResponse(w, r, record.Person)
+func handleGetWorks(w http.ResponseWriter, r *http.Request) {
+	if record := lookupRecord(w, r); record != nil {
+		writeResponse(w, r, record.ActivitiesSummary.Works)
+	}
+}
+
+func handleGetEmployments(w http.ResponseWriter, r *http.Request) {
+	if record := lookupRecord(w, r); record != nil {
+		writeResponse(w, r, record.ActivitiesSummary.Employments)
+	}
 }
 
 // --- Generic Activity Handlers ---

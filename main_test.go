@@ -373,6 +373,8 @@ func TestActivityAndSearchXMLNamespaces(t *testing.T) {
 	}{
 		{"/v3.0/0000-0001-2345-6789/record", "http://www.orcid.org/ns/record", "record"},
 		{"/v3.0/0000-0001-2345-6789/person", "http://www.orcid.org/ns/person", "person"},
+		{"/v3.0/0000-0001-2345-6789/works", "http://www.orcid.org/ns/activities", "works"},
+		{"/v3.0/0000-0001-2345-6789/employments", "http://www.orcid.org/ns/activities", "employments"},
 		{"/v3.0/0000-0001-2345-6789/work/123", "http://www.orcid.org/ns/work", "work"},
 		{"/v3.0/0000-0001-2345-6789/employment/123", "http://www.orcid.org/ns/employment", "employment"},
 		{"/v3.0/search?q=test", "http://www.orcid.org/ns/search", "search"},
@@ -490,6 +492,8 @@ func TestErrorBodies(t *testing.T) {
 	}{
 		{"/v3.0/9999-9999-9999-9999/record", http.StatusNotFound},
 		{"/v3.0/9999-9999-9999-9999/person", http.StatusNotFound},
+		{"/v3.0/9999-9999-9999-9999/works", http.StatusNotFound},
+		{"/v3.0/9999-9999-9999-9999/employments", http.StatusNotFound},
 		{"/v3.0/search?q=error", http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
@@ -616,5 +620,20 @@ func TestGetRecordJSONShape(t *testing.T) {
 		if got := jsonAt(rec, c.path...); got != c.want {
 			t.Errorf("%v = %#v, want %#v", c.path, got, c.want)
 		}
+	}
+}
+
+func TestGetWorksAndEmployments(t *testing.T) {
+	works := getJSON(t, "/v3.0/0000-0002-1001-2002/works")
+	if got := jsonAt(works, "group", 0, "work-summary", 0, "title", "title", "value"); got != "Mock Paper Title" {
+		t.Errorf("works: expected the seeded work summary, got %#v", got)
+	}
+	if got := jsonAt(works, "path"); got != "/0000-0002-1001-2002/works" {
+		t.Errorf("works: expected path /0000-0002-1001-2002/works, got %#v", got)
+	}
+
+	employments := getJSON(t, "/v3.0/0000-0002-1001-2002/employments")
+	if got := jsonAt(employments, "affiliation-group", 0, "summaries", 0, "employment-summary", "put-code"); got != float64(789012) {
+		t.Errorf("employments: expected the seeded employment summary, got %#v", got)
 	}
 }
