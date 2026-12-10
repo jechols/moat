@@ -31,6 +31,72 @@ func TestHandleAuthorize(t *testing.T) {
 	}
 }
 
+func TestHandleAuthorizeRedirectParams(t *testing.T) {
+	tests := []struct {
+		name, redirectURI, state string
+		want                     url.Values
+	}{
+		{
+			name:        "DSpace-style redirect, no state",
+			redirectURI: "https://dspace.example.edu/server/api/authn/orcid",
+			want:        url.Values{"code": {"mock-auth-code-12345"}},
+		},
+		{
+			name:        "existing query string is kept",
+			redirectURI: "https://app.example/cb?redirectUrl=https://app.example/home",
+			state:       "xyz",
+			want: url.Values{
+				"redirectUrl": {"https://app.example/home"},
+				"code":        {"mock-auth-code-12345"},
+				"state":       {"xyz"},
+			},
+		},
+		{
+			name:        "state with reserved characters round-trips",
+			redirectURI: "https://app.example/cb",
+			state:       "a b&c=d",
+			want:        url.Values{"code": {"mock-auth-code-12345"}, "state": {"a b&c=d"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			q := url.Values{"redirect_uri": {tt.redirectURI}}
+			if tt.state != "" {
+				q.Set("state", tt.state)
+			}
+			req := httptest.NewRequest("GET", "/oauth/authorize?"+q.Encode(), nil)
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, req)
+
+			if w.Code != http.StatusFound {
+				t.Fatalf("Expected status Found, got %v", w.Code)
+			}
+			loc, err := url.Parse(w.Header().Get("Location"))
+			if err != nil {
+				t.Fatalf("Unparseable Location %q: %v", w.Header().Get("Location"), err)
+			}
+			base, _ := url.Parse(tt.redirectURI)
+			if loc.Scheme != base.Scheme || loc.Host != base.Host || loc.Path != base.Path {
+				t.Errorf("Expected redirect to %s, got %s", tt.redirectURI, loc)
+			}
+			if got := loc.Query(); got.Encode() != tt.want.Encode() {
+				t.Errorf("Expected query %v, got %v", tt.want, got)
+			}
+		})
+	}
+}
+
+func TestHandleAuthorizeInvalidRedirect(t *testing.T) {
+	req := httptest.NewRequest("GET", "/oauth/authorize?redirect_uri=not-a-url", nil)
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status Bad Request, got %v", w.Code)
+	}
+}
+
 func TestHandleAuthorizeMissingRedirect(t *testing.T) {
 	handler := setupRouter()
 	req := httptest.NewRequest("GET", "/oauth/authorize", nil)

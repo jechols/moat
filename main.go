@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"runtime"
@@ -343,17 +344,27 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Missing redirect_uri", http.StatusBadRequest)
 		return
 	}
+	target, err := url.Parse(redirectURI)
+	if err != nil || !target.IsAbs() {
+		http.Error(w, "Invalid redirect_uri", http.StatusBadRequest)
+		return
+	}
 
 	// In a real app, we would show a login screen here.
 	// Since this is a mock, we immediately redirect with a code.
 
-	code := "mock-auth-code-12345"
-	target := fmt.Sprintf("%s?code=%s", redirectURI, code)
+	// The redirect URI may already have a query string, which must be kept
+	// (RFC 6749 section 3.1.2), so the new parameters are appended to it.
+	params := url.Values{"code": {"mock-auth-code-12345"}}
 	if state != "" {
-		target += "&state=" + state
+		params.Set("state", state)
 	}
+	if target.RawQuery != "" {
+		target.RawQuery += "&"
+	}
+	target.RawQuery += params.Encode()
 
-	http.Redirect(w, r, target, http.StatusFound)
+	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
 func handleGetRecord(w http.ResponseWriter, r *http.Request) {
