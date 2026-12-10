@@ -271,7 +271,7 @@ func TestHandleSearch(t *testing.T) {
 		t.Errorf("Expected status OK, got %v", w.Code)
 	}
 
-	var resp SearchResponse
+	var resp models.Search
 	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 		t.Errorf("Failed to decode response: %v", err)
 	}

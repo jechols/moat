@@ -38,7 +38,7 @@ func getPort() string {
 	return ":8080"
 }
 
-// --- Data Models (Simplified ORCID v3 JSON) ---
+// --- Data Models (simplified; schema-faithful ones live in models/) ---
 
 // TokenResponse represents the OAuth 2.0 response
 type TokenResponse struct {
@@ -49,44 +49,6 @@ type TokenResponse struct {
 	Scope        string `json:"scope"`
 	Name         string `json:"name"`
 	ORCID        string `json:"orcid"`
-}
-
-type OrcidIdentifier struct {
-	Uri  string `json:"uri" xml:"http://www.orcid.org/ns/common uri"`
-	Path string `json:"path" xml:"http://www.orcid.org/ns/common path"`
-	Host string `json:"host" xml:"http://www.orcid.org/ns/common host"`
-}
-
-// Value is a string that ORCID's JSON wraps in {"value": ...} but its XML
-// writes as plain element text.
-type Value struct {
-	Value string `json:"value" xml:",chardata"`
-}
-
-type Org struct {
-	Name    string      `json:"name" xml:"http://www.orcid.org/ns/common name"`
-	Address *OrgAddress `json:"address,omitempty" xml:"http://www.orcid.org/ns/common address,omitempty"`
-}
-
-type OrgAddress struct {
-	City    string `json:"city" xml:"http://www.orcid.org/ns/common city"`
-	Region  string `json:"region,omitempty" xml:"http://www.orcid.org/ns/common region,omitempty"`
-	Country string `json:"country" xml:"http://www.orcid.org/ns/common country"`
-}
-
-type Title struct {
-	Title Value `json:"title" xml:"http://www.orcid.org/ns/common title"`
-}
-
-// SearchResponse represents a search result
-type SearchResponse struct {
-	XMLName  xml.Name       `json:"-" xml:"http://www.orcid.org/ns/search search"`
-	Result   []SearchResult `json:"result" xml:"http://www.orcid.org/ns/search result"`
-	NumFound int            `json:"num-found" xml:"num-found,attr"`
-}
-
-type SearchResult struct {
-	OrcidIdentifier OrcidIdentifier `json:"orcid-identifier" xml:"http://www.orcid.org/ns/common orcid-identifier"`
 }
 
 // --- In-Memory Store ---
@@ -409,28 +371,20 @@ func handleGetPerson(w http.ResponseWriter, r *http.Request) {
 
 // Helper struct for generic responses (needs XML tags too)
 type GenericWorkResponse struct {
-	XMLName         xml.Name `json:"-" xml:"http://www.orcid.org/ns/work work"`
-	PutCode         int      `json:"put-code" xml:"put-code,attr"`
-	Title           Title    `json:"title" xml:"http://www.orcid.org/ns/work title"`
-	Type            string   `json:"type" xml:"http://www.orcid.org/ns/work type"`
-	PublicationDate DateYear `json:"publication-date" xml:"http://www.orcid.org/ns/common publication-date"`
-}
-
-type DateYear struct {
-	Year Value `json:"year" xml:"http://www.orcid.org/ns/common year"`
+	XMLName         xml.Name          `json:"-" xml:"http://www.orcid.org/ns/work work"`
+	PutCode         int               `json:"put-code" xml:"put-code,attr"`
+	Title           *models.WorkTitle `json:"title" xml:"http://www.orcid.org/ns/work title"`
+	Type            string            `json:"type" xml:"http://www.orcid.org/ns/work type"`
+	PublicationDate *models.FuzzyDate `json:"publication-date" xml:"http://www.orcid.org/ns/common publication-date"`
 }
 
 // mockWork is the canned work returned for any put-code.
 func mockWork(putCode int) GenericWorkResponse {
 	return GenericWorkResponse{
-		Type:    "journal-article",
-		PutCode: putCode,
-		Title: Title{
-			Title: Value{Value: "Retrieved Mock Work"},
-		},
-		PublicationDate: DateYear{
-			Year: Value{Value: "2023"},
-		},
+		Type:            "journal-article",
+		PutCode:         putCode,
+		Title:           &models.WorkTitle{Title: &models.Value{Value: "Retrieved Mock Work"}},
+		PublicationDate: &models.FuzzyDate{Year: &models.Value{Value: "2023"}},
 	}
 }
 
@@ -451,12 +405,12 @@ func handlePutWork(w http.ResponseWriter, r *http.Request) {
 
 // Helper structs for employment
 type GenericEmploymentResponse struct {
-	XMLName        xml.Name `json:"-" xml:"http://www.orcid.org/ns/employment employment"`
-	PutCode        int      `json:"put-code" xml:"put-code,attr"`
-	DepartmentName string   `json:"department-name" xml:"http://www.orcid.org/ns/common department-name"`
-	RoleTitle      string   `json:"role-title" xml:"http://www.orcid.org/ns/common role-title"`
-	StartDate      DateYear `json:"start-date" xml:"http://www.orcid.org/ns/common start-date"`
-	Organization   Org      `json:"organization" xml:"http://www.orcid.org/ns/common organization"`
+	XMLName        xml.Name             `json:"-" xml:"http://www.orcid.org/ns/employment employment"`
+	PutCode        int                  `json:"put-code" xml:"put-code,attr"`
+	DepartmentName string               `json:"department-name" xml:"http://www.orcid.org/ns/common department-name"`
+	RoleTitle      string               `json:"role-title" xml:"http://www.orcid.org/ns/common role-title"`
+	StartDate      *models.FuzzyDate    `json:"start-date" xml:"http://www.orcid.org/ns/common start-date"`
+	Organization   *models.Organization `json:"organization" xml:"http://www.orcid.org/ns/common organization"`
 }
 
 // mockEmployment is the canned employment returned for any put-code.
@@ -465,10 +419,11 @@ func mockEmployment(putCode int) GenericEmploymentResponse {
 		PutCode:        putCode,
 		DepartmentName: "Mock Department",
 		RoleTitle:      "Mock Researcher",
-		Organization:   Org{Name: "Mock Org", Address: &OrgAddress{City: "Mock City", Country: "US"}},
-		StartDate: DateYear{
-			Year: Value{Value: "2020"},
+		Organization: &models.Organization{
+			Name:    "Mock Org",
+			Address: &models.OrganizationAddress{City: "Mock City", Country: "US"},
 		},
+		StartDate: &models.FuzzyDate{Year: &models.Value{Value: "2020"}},
 	}
 }
 
@@ -521,11 +476,11 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := SearchResponse{
+	resp := models.Search{
 		NumFound: 1,
-		Result: []SearchResult{
+		Results: []*models.SearchResult{
 			{
-				OrcidIdentifier: OrcidIdentifier{
+				OrcidIdentifier: &models.OrcidId{
 					Uri:  "https://orcid.org/0000-0001-2345-6789",
 					Path: "0000-0001-2345-6789",
 					Host: "orcid.org",

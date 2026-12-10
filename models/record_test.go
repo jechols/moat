@@ -66,3 +66,7 @@ func TestRecordJSONRoundTrip(t *testing.T) {
 		t.Errorf("JSON round-trip verification failed: %v", err)
 	}
 }
+
+func TestSearchRoundTrip(t *testing.T) {
+	xmlRoundTrip(t, "testdata/search.xml", &Search{})
+}
