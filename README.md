@@ -14,23 +14,32 @@ do local dev against an easy-to-use *local* API.
 make            # builds bin/moat
 ./bin/moat      # listens on :8080; set MOAT_PORT (or PORT) to change it
 make test
+
+# Skip the login page and always sign in as one seeded person:
+MOAT_AUTO_LOGIN=0000-0001-2345-6789 ./bin/moat
 ```
 
 What it does:
 
-- `GET /oauth/authorize` redirects straight back to `redirect_uri` with a fixed
-  `code` (and your `state`). There is no login screen.
-- `POST /oauth/token` always returns a token for Sofia Garcia
-  (`0000-0001-2345-6789`), whatever you send.
-- `GET /v3.0/{orcid}/record` and `/person` work for the six seeded people (see
-  `init()` in `main.go`); other ORCID iDs get a 404.
+- `GET /oauth/authorize` shows a login page listing the six seeded people (see
+  `seedPeople` in `main.go`). There are no passwords: pick someone and you're
+  sent back to `redirect_uri` with a code for that person (and your `state`).
+  The first person, Sofia Garcia, has focus, so Enter picks her. With
+  `MOAT_AUTO_LOGIN` set, there is no page: you go straight back as that person.
+- `POST /oauth/token` returns a token for whoever the code is for. An unknown
+  code gets ORCID's `invalid_grant` error. Other grant types (like
+  `client_credentials`) get Sofia Garcia's token.
+- `GET /v3.0/{orcid}/record`, `/person`, `/works` and `/employments` work for
+  the seeded people; other ORCID iDs get a 404.
 - `work` and `employment` accept GET, POST, PUT and DELETE for any ORCID iD and
   answer the way ORCID does, but nothing is saved.
 - `GET /v3.0/search` returns one fixed result (or a 500 if `q` contains
   "error").
 
 `/v3.0/` responses are XML unless the `Accept` header asks for JSON
-(`application/json` or `application/vnd.orcid+json`).
+(`application/json` or `application/vnd.orcid+json`). Both follow ORCID's
+shapes, which differ (JSON wraps many strings as `{"value": ...}` and gives
+dates as epoch milliseconds, for example).
 
 ## Using it with DSpace
 
@@ -55,6 +64,7 @@ called by the **DSpace backend**. If those see MOAT under different hostnames
 network), set `orcid.authorize-url` to an address the browser can reach, and
 `orcid.token-url` and `orcid.api-url` to one the backend can reach.
 
-Every login is Sofia Garcia. The first time, DSpace registers her (if
-self-registration is on) with the email `sofia.garcia@mock.edu`. After that it
-finds her by ORCID iD.
+The first time someone signs in, DSpace registers them (if self-registration
+is on) with their mock email, such as `sofia.garcia@mock.edu`. After that it
+finds them by ORCID iD. To test a first-time login again, pick someone who
+hasn't signed in yet.

@@ -21,6 +21,7 @@ orcid.org sandbox. It is a mock: what matters is matching the API contract
 ```bash
 make                      # build bin/moat (Version injected from `git describe --tags` via -ldflags)
 ./bin/moat                # serve on :8080; override with MOAT_PORT (checked first) or PORT, with or without a leading ":"
+MOAT_AUTO_LOGIN=0000-0001-2345-6789 ./bin/moat   # skip the login page, always sign in as this seeded person
 make test                 # go test ./...
 go vet ./...
 
@@ -30,8 +31,9 @@ go test -run TestPersonRoundTrip -v ./models   # one model test
 
 ## Architecture
 
-There are two packages: `main` (`main.go`: server, handlers, seed data) and
-`models` (schema-faithful ORCID XML structs).
+There are two packages: `main` (`main.go`: server, API handlers, seed data;
+`oauth.go`: the login page and token endpoint) and `models` (schema-faithful
+ORCID structs, for both XML and JSON).
 
 **Routing and middleware.** `setupRouter()` uses Go 1.22+ method-and-pattern
 `ServeMux` routes (`"GET /v3.0/{orcid}/record"`) with `r.PathValue(...)`. Tests
@@ -54,17 +56,25 @@ catches that.
 
 **Endpoints** (see `setupRouter` for the full list): `POST /oauth/token`,
 `GET /oauth/authorize`, `GET /v3.0/{orcid}/record`, `GET /v3.0/{orcid}/person`,
-GET/POST/PUT/DELETE for `work` and `employment`, and `GET /v3.0/search`.
+`GET /v3.0/{orcid}/works`, `GET /v3.0/{orcid}/employments`, GET/POST/PUT/DELETE
+for `work` and `employment`, and `GET /v3.0/search`.
 
-**The OAuth flow is fully canned.** `/oauth/authorize` needs an absolute
-`redirect_uri`. It redirects at once with a fixed `code`, plus `state` if one
-was passed in, appended to any query string the redirect URI already has.
-`/oauth/token` ignores its inputs and always returns the same token for Sofia
-Garcia (`0000-0001-2345-6789`).
+**The OAuth flow has no passwords.** `/oauth/authorize` needs an absolute
+`redirect_uri` (script schemes are refused, since it becomes a link). It shows
+a login page with one link per seeded person; each link is the redirect URI
+plus `code=mock-auth-code-{orcid}` and any `state`, appended to the redirect
+URI's own query string. Setting `MOAT_AUTO_LOGIN` to a seeded ORCID iD skips
+the page and redirects at once (MOAT won't start if it isn't seeded).
+`/oauth/token` reads the person from the code (or from
+`mock-refresh-token-{orcid}` for refresh grants) and answers with
+`invalid_grant` for one it doesn't know. The pre-login-page fixed values
+`mock-auth-code-12345` and `mock-refresh-token-67890`, and any other grant type,
+mean Sofia Garcia (`0000-0001-2345-6789`). Nothing checks bearer tokens.
 
-**Seed data.** `init()` builds six demo people with `createMockRecord`. Only
-those ORCIDs resolve for `record` and `person`; any other ORCID gets a 404. The
-work and employment handlers accept any ORCID and return static bodies. As in
+**Seed data.** `init()` builds a record for each of the six `seedPeople` with
+`createMockRecord`. Only those ORCIDs resolve for `record`, `person`, `works`
+and `employments`; any other ORCID gets a 404. The single work and employment
+handlers accept any ORCID and return static bodies. As in
 ORCID, POST returns 201 with no body and a `Location` ending in a random
 put-code (pointing back at this server), PUT returns 200 with the item, and
 DELETE returns 204. Nothing is stored:
@@ -76,28 +86,40 @@ unverified emails, so without those attributes new users can't log in.
 ## Two model styles (there is a migration in progress)
 
 - **`models/`**: structs that follow the real ORCID XSD, with element names
-  qualified by namespace (`xml:"http://www.orcid.org/ns/person name"`).
-  `models.Person` is the only one so far, and `OrcidRecord.Person` uses it. Each
-  model is checked by a round-trip test: unmarshal a real ORCID sample from
-  `models/testdata/`, marshal it back, and compare with `assertXMLEqual`. That
-  comparator ignores whitespace, attribute order, namespace prefixes and
-  `xmlns` declarations. Recent history prefers testing the marshaled output over
-  comparing structs. `models/testdata/record.xml` is a full record sample that
-  no model covers yet.
-- **`main.go`**: older simplified structs (`OrcidRecord`, `Activities`,
-  `WorkSummary`, `SearchResponse`, `GenericWorkResponse`, and so on). The
-  search, work, employment and error structs now carry ORCID namespaces, but
-  they cover only a few fields. `OrcidRecord`'s root and its activities summary
-  are still unnamespaced, so `/record` XML doesn't match ORCID's yet (its
-  `orcid-identifier` and `person` parts do).
+  qualified by namespace (`xml:"http://www.orcid.org/ns/person name"`), and
+  `json` tags with ORCID's JSON keys. There are `Person`, `Record` (with
+  preferences, history, and an `ActivitiesSummary` holding only `Works` and
+  `Employments`; ORCID's other activity sections are optional and left out),
+  and `Search`. Each is checked by round-trip tests: unmarshal a real ORCID
+  sample from `models/testdata/`, marshal it back, and compare. XML uses
+  `assertXMLEqual`, which ignores whitespace, attribute order, namespace
+  prefixes and `xmlns` declarations, and can skip named elements (the record
+  test skips the unmodeled activity sections). JSON uses `assertJSONEqual`
+  against `record-full.json`, ORCID's full-record JSON sample; it ignores
+  nulls, empty lists and objects, and ORCID's JSON-only `"transient": true`
+  objects. Recent history prefers testing the marshaled output over comparing
+  structs.
+- **`main.go`**: the few simplified structs left: `GenericWorkResponse` and
+  `GenericEmploymentResponse` (single items, built from `models` parts but
+  covering only a few fields) and `OrcidError`.
 
 To add a new schema-faithful model, follow the `Person` pattern: put the struct
 in `models/`, add a real sample to `models/testdata/`, write a round-trip test,
 then switch the handler over to the new struct.
 
-`models` structs have **no `json` tags**. So the JSON output for
-`/person` and `/record` uses Go field names (`"GivenNames"`, plus an `XMLName`
-object), not ORCID's JSON keys.
+**ORCID's XML and JSON differ in shape, field by field.** Check the JSON
+sample, not the XML, for each field:
+
+- `models.Value` is element text in XML but `{"value": ...}` in JSON (names,
+  `url`, `country`, `journal-title`). Other strings (`url-name`, `content`,
+  `email`, `department-name`) are plain in both.
+- `models.Date` is ISO 8601 text in XML but `{"value": <epoch millis>}` in JSON.
+- Put-codes are numbers in JSON; `display-index` is a number on person items
+  but a string on activity summaries.
+- `EmploymentGroup` has JSON methods because its JSON wraps summaries as
+  `"summaries": [{"employment-summary": ...}]`.
+- JSON tags: pointers have no `omitempty` (so a missing object is `null`, as
+  in ORCID's JSON); strings use `omitempty`.
 
 ## ORCID reference material
 
