@@ -270,31 +270,10 @@ func (rw *responseWriter) WriteHeader(code int) {
 	rw.ResponseWriter.WriteHeader(code)
 }
 
-// writeResponse handles content negotiation for /v3.0/ endpoints
+// writeResponse handles content negotiation: paths under /v3.0/ return XML
+// unless the Accept header prefers JSON, and all other paths return JSON.
 func writeResponse(w http.ResponseWriter, r *http.Request, data interface{}) {
-	accept := r.Header.Get("Accept")
-
-	// Check if request is for /v3.0/
-	isV3 := strings.HasPrefix(r.URL.Path, "/v3.0/")
-
-	// Default to JSON unless it's v3.0 AND (JSON is NOT explicitly requested OR XML IS requested)
-	// Actually, easier logic:
-	// If Accept contains "json", use JSON.
-	// Else if isV3, use XML.
-	// Else default to JSON.
-
-	useXML := false
-	if isV3 {
-		if strings.Contains(accept, "application/json") {
-			useXML = false
-		} else {
-			// If JSON is not requested, default to XML for v3.0
-			useXML = true
-		}
-	} else {
-		// Non-v3 endpoints (like oauth) default to JSON
-		useXML = false
-	}
+	useXML := strings.HasPrefix(r.URL.Path, "/v3.0/") && !wantsJSON(r.Header.Get("Accept"))
 
 	if useXML {
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -308,6 +287,47 @@ func writeResponse(w http.ResponseWriter, r *http.Request, data interface{}) {
 			slog.Error("Failed to encode JSON response", "error", err)
 		}
 	}
+}
+
+// wantsJSON reports whether an Accept header prefers JSON to XML. ORCID serves
+// JSON for application/json, application/orcid+json and
+// application/vnd.orcid+json, and XML for the matching XML types or when no
+// type is asked for. The higher q-value wins, and on a tie the type listed
+// first wins.
+func wantsJSON(accept string) bool {
+	jsonQ, xmlQ := 0.0, 0.0
+	jsonPos, xmlPos := -1, -1
+
+	for pos, mediaRange := range strings.Split(accept, ",") {
+		mediaType, params, _ := strings.Cut(mediaRange, ";")
+		mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+
+		q := 1.0
+		for _, param := range strings.Split(params, ";") {
+			key, value, _ := strings.Cut(param, "=")
+			if strings.TrimSpace(key) == "q" {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+					q = v
+				}
+			}
+		}
+
+		switch {
+		case strings.HasSuffix(mediaType, "/json") || strings.HasSuffix(mediaType, "+json"):
+			if q > jsonQ {
+				jsonQ, jsonPos = q, pos
+			}
+		case strings.HasSuffix(mediaType, "/xml") || strings.HasSuffix(mediaType, "+xml"):
+			if q > xmlQ {
+				xmlQ, xmlPos = q, pos
+			}
+		}
+	}
+
+	if jsonQ == 0 {
+		return false
+	}
+	return jsonQ > xmlQ || (jsonQ == xmlQ && jsonPos < xmlPos)
 }
 
 // --- Endpoint Implementations ---

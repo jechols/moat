@@ -344,3 +344,42 @@ func TestHandleSearchError(t *testing.T) {
 		t.Errorf("Expected status 500, got %v", w.Code)
 	}
 }
+
+func TestWantsJSON(t *testing.T) {
+	tests := []struct {
+		accept string
+		want   bool
+	}{
+		{"", false},
+		{"*/*", false},
+		{"application/xml", false},
+		{"application/vnd.orcid+xml", false},
+		{"application/orcid+xml", false},
+		{"application/json", true},
+		{"application/vnd.orcid+json", true},
+		{"application/orcid+json", true},
+		{"application/json, text/plain, */*", true},
+		{"Application/JSON", true},
+		{"application/xml, application/json;q=0.5", false},
+		{"application/xml;q=0.5, application/json", true},
+		{"application/json, application/xml", true},
+		{"application/xml, application/json", false},
+		{"application/json;q=0", false},
+	}
+	for _, tt := range tests {
+		if got := wantsJSON(tt.accept); got != tt.want {
+			t.Errorf("wantsJSON(%q) = %v, want %v", tt.accept, got, tt.want)
+		}
+	}
+}
+
+func TestGetPersonVendorJSON(t *testing.T) {
+	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/person", nil)
+	req.Header.Set("Accept", "application/vnd.orcid+json")
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "json") {
+		t.Errorf("Expected JSON for application/vnd.orcid+json, got Content-Type %q", ct)
+	}
+}
