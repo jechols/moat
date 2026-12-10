@@ -281,23 +281,47 @@ func (rw *responseWriter) WriteHeader(code int) {
 	rw.ResponseWriter.WriteHeader(code)
 }
 
-// writeResponse handles content negotiation: paths under /v3.0/ return XML
-// unless the Accept header prefers JSON, and all other paths return JSON.
+// writeResponse writes data with status 200 OK; see writeResponseStatus.
 func writeResponse(w http.ResponseWriter, r *http.Request, data interface{}) {
+	writeResponseStatus(w, r, http.StatusOK, data)
+}
+
+// writeResponseStatus handles content negotiation: paths under /v3.0/ return
+// XML unless the Accept header prefers JSON, and all other paths return JSON.
+func writeResponseStatus(w http.ResponseWriter, r *http.Request, status int, data interface{}) {
 	useXML := strings.HasPrefix(r.URL.Path, "/v3.0/") && !wantsJSON(r.Header.Get("Accept"))
 
 	if useXML {
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.WriteHeader(status)
 		w.Write([]byte(xml.Header))
 		if err := xml.NewEncoder(w).Encode(data); err != nil {
 			slog.Error("Failed to encode XML response", "error", err)
 		}
 	} else {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
 		if err := json.NewEncoder(w).Encode(data); err != nil {
 			slog.Error("Failed to encode JSON response", "error", err)
 		}
 	}
+}
+
+// OrcidError is the body ORCID sends with an error status (error-3.0.xsd).
+type OrcidError struct {
+	XMLName          xml.Name `json:"-" xml:"http://www.orcid.org/ns/error error"`
+	ResponseCode     int      `json:"response-code" xml:"http://www.orcid.org/ns/error response-code"`
+	DeveloperMessage string   `json:"developer-message" xml:"http://www.orcid.org/ns/error developer-message"`
+	UserMessage      string   `json:"user-message,omitempty" xml:"http://www.orcid.org/ns/error user-message,omitempty"`
+}
+
+// writeError sends an ORCID-style error body in the negotiated format.
+func writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	writeResponseStatus(w, r, status, OrcidError{
+		ResponseCode:     status,
+		DeveloperMessage: fmt.Sprintf("%d %s: %s", status, http.StatusText(status), message),
+		UserMessage:      message,
+	})
 }
 
 // wantsJSON reports whether an Accept header prefers JSON to XML. ORCID serves
@@ -406,7 +430,7 @@ func handleGetRecord(w http.ResponseWriter, r *http.Request) {
 	storeMutex.RUnlock()
 
 	if !ok {
-		http.Error(w, "Record not found", http.StatusNotFound)
+		writeError(w, r, http.StatusNotFound, "The resource was not found.")
 		return
 	}
 
@@ -421,7 +445,7 @@ func handleGetPerson(w http.ResponseWriter, r *http.Request) {
 	storeMutex.RUnlock()
 
 	if !ok {
-		http.Error(w, "Person not found", http.StatusNotFound)
+		writeError(w, r, http.StatusNotFound, "The resource was not found.")
 		return
 	}
 
@@ -540,7 +564,7 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	// Simple mock: if query contains "error", return error, else return fake results
 	if strings.Contains(query, "error") {
-		http.Error(w, "Search failed", http.StatusInternalServerError)
+		writeError(w, r, http.StatusInternalServerError, "Search failed (the query contained \"error\").")
 		return
 	}
 

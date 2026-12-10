@@ -480,3 +480,41 @@ func TestActivityWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestErrorBodies(t *testing.T) {
+	tests := []struct {
+		path   string
+		status int
+	}{
+		{"/v3.0/9999-9999-9999-9999/record", http.StatusNotFound},
+		{"/v3.0/9999-9999-9999-9999/person", http.StatusNotFound},
+		{"/v3.0/search?q=error", http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path+" XML", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, httptest.NewRequest("GET", tt.path, nil))
+			if w.Code != tt.status {
+				t.Fatalf("Expected status %d, got %d", tt.status, w.Code)
+			}
+			assertORCIDXML(t, w.Body.Bytes(), "http://www.orcid.org/ns/error", "error")
+		})
+
+		t.Run(tt.path+" JSON", func(t *testing.T) {
+			req := httptest.NewRequest("GET", tt.path, nil)
+			req.Header.Set("Accept", "application/json")
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, req)
+			if w.Code != tt.status {
+				t.Fatalf("Expected status %d, got %d", tt.status, w.Code)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("Expected a JSON error body, got %q: %v", w.Body.String(), err)
+			}
+			if body["response-code"] != float64(tt.status) || body["developer-message"] == "" {
+				t.Errorf("Unexpected error body: %v", body)
+			}
+		})
+	}
+}
