@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -245,65 +246,9 @@ func TestHandleGetWork(t *testing.T) {
 	}
 }
 
-func TestHandlePostWork(t *testing.T) {
-	handler := setupRouter()
-	req := httptest.NewRequest("POST", "/v3.0/0000-0001-2345-6789/work", nil)
-	w := httptest.NewRecorder()
-
-	handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusCreated {
-		t.Errorf("Expected status Created, got %v", w.Code)
-	}
-
-	if w.Header().Get("Location") == "" {
-		t.Error("Expected Location header")
-	}
-}
-
-func TestHandlePutWork(t *testing.T) {
-	handler := setupRouter()
-	req := httptest.NewRequest("PUT", "/v3.0/0000-0001-2345-6789/work/123", nil)
-	w := httptest.NewRecorder()
-
-	handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status OK, got %v", w.Code)
-	}
-}
-
 func TestHandleGetEmployment(t *testing.T) {
 	handler := setupRouter()
 	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/employment/123", nil)
-	w := httptest.NewRecorder()
-
-	handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status OK, got %v", w.Code)
-	}
-}
-
-func TestHandlePostEmployment(t *testing.T) {
-	handler := setupRouter()
-	req := httptest.NewRequest("POST", "/v3.0/0000-0001-2345-6789/employment", nil)
-	w := httptest.NewRecorder()
-
-	handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusCreated {
-		t.Errorf("Expected status Created, got %v", w.Code)
-	}
-
-	if w.Header().Get("Location") == "" {
-		t.Error("Expected Location header")
-	}
-}
-
-func TestHandlePutEmployment(t *testing.T) {
-	handler := setupRouter()
-	req := httptest.NewRequest("PUT", "/v3.0/0000-0001-2345-6789/employment/123", nil)
 	w := httptest.NewRecorder()
 
 	handler.ServeHTTP(w, req)
@@ -479,5 +424,59 @@ func TestSearchXMLNumFound(t *testing.T) {
 	}
 	if search.NumFound != 1 || len(search.Paths) != 1 || search.Paths[0] != "0000-0001-2345-6789" {
 		t.Errorf("Unexpected search result: %+v\n%s", search, w.Body.String())
+	}
+}
+
+func TestActivityWrites(t *testing.T) {
+	for _, activity := range []string{"work", "employment"} {
+		base := "/v3.0/0000-0001-2345-6789/" + activity
+
+		t.Run("POST "+activity, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "http://moat.test:8080"+base, strings.NewReader("<ignored/>"))
+			req.Header.Set("Content-Type", "application/vnd.orcid+xml")
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, req)
+
+			if w.Code != http.StatusCreated {
+				t.Fatalf("Expected status Created, got %v", w.Code)
+			}
+			if w.Body.Len() != 0 {
+				t.Errorf("Expected an empty body like ORCID's, got %q", w.Body.String())
+			}
+			// DSpace takes the put-code from after the Location's last "/".
+			loc := w.Header().Get("Location")
+			prefix := "http://moat.test:8080" + base + "/"
+			putCode, err := strconv.Atoi(strings.TrimPrefix(loc, prefix))
+			if !strings.HasPrefix(loc, prefix) || err != nil || putCode <= 0 {
+				t.Errorf("Expected Location %s<put-code>, got %q", prefix, loc)
+			}
+		})
+
+		t.Run("PUT "+activity, func(t *testing.T) {
+			req := httptest.NewRequest("PUT", base+"/4242", strings.NewReader("<ignored/>"))
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("Expected status OK, got %v", w.Code)
+			}
+			assertORCIDXML(t, w.Body.Bytes(), "http://www.orcid.org/ns/"+activity, activity)
+			var item struct {
+				PutCode int `xml:"put-code,attr"`
+			}
+			if err := xml.Unmarshal(w.Body.Bytes(), &item); err != nil || item.PutCode != 4242 {
+				t.Errorf("Expected the updated item with put-code 4242, got %q (err %v)", w.Body.String(), err)
+			}
+		})
+
+		t.Run("DELETE "+activity, func(t *testing.T) {
+			req := httptest.NewRequest("DELETE", base+"/4242", nil)
+			w := httptest.NewRecorder()
+			setupRouter().ServeHTTP(w, req)
+
+			if w.Code != http.StatusNoContent {
+				t.Errorf("Expected status No Content, got %v", w.Code)
+			}
+		})
 	}
 }

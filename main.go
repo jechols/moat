@@ -208,11 +208,13 @@ func setupRouter() http.Handler {
 	mux.HandleFunc("GET /v3.0/{orcid}/work/{putCode}", handleGetWork)
 	mux.HandleFunc("POST /v3.0/{orcid}/work", handlePostWork)
 	mux.HandleFunc("PUT /v3.0/{orcid}/work/{putCode}", handlePutWork)
+	mux.HandleFunc("DELETE /v3.0/{orcid}/work/{putCode}", handleDeleteActivity)
 
 	// 4. Employment (GET, POST, PUT, DELETE)
 	mux.HandleFunc("GET /v3.0/{orcid}/employment/{putCode}", handleGetEmployment)
 	mux.HandleFunc("POST /v3.0/{orcid}/employment", handlePostEmployment)
 	mux.HandleFunc("PUT /v3.0/{orcid}/employment/{putCode}", handlePutEmployment)
+	mux.HandleFunc("DELETE /v3.0/{orcid}/employment/{putCode}", handleDeleteActivity)
 
 	// 5. Search
 	mux.HandleFunc("GET /v3.0/search", handleSearch)
@@ -441,12 +443,9 @@ type DateYear struct {
 	Year Value `json:"year" xml:"http://www.orcid.org/ns/common year"`
 }
 
-func handleGetWork(w http.ResponseWriter, r *http.Request) {
-	// In a real mock, you'd fetch specific JSON from dataStore
-	// Here we return a generic work for any putCode
-	putCode, _ := strconv.Atoi(r.PathValue("putCode"))
-
-	response := GenericWorkResponse{
+// mockWork is the canned work returned for any put-code.
+func mockWork(putCode int) GenericWorkResponse {
+	return GenericWorkResponse{
 		Type:    "journal-article",
 		PutCode: putCode,
 		Title: Title{
@@ -456,49 +455,21 @@ func handleGetWork(w http.ResponseWriter, r *http.Request) {
 			Year: Value{Value: "2023"},
 		},
 	}
+}
 
-	writeResponse(w, r, response)
+func handleGetWork(w http.ResponseWriter, r *http.Request) {
+	putCode, _ := strconv.Atoi(r.PathValue("putCode"))
+	writeResponse(w, r, mockWork(putCode))
 }
 
 func handlePostWork(w http.ResponseWriter, r *http.Request) {
-	orcid := r.PathValue("orcid")
-	// Generate a new PutCode
-	newPutCode := rand.Intn(999999) + 100000
-
-	// In a real implementation, you would decode the body and save it
-	// body, _ := io.ReadAll(r.Body)
-	// saveToStore(orcid, "work", newPutCode, body)
-
-	w.Header().Set("Location", fmt.Sprintf("https://api.orcid.org/v3.0/%s/work/%d", orcid, newPutCode))
-	w.WriteHeader(http.StatusCreated)
-
-	// ORCID returns the put-code in the body as well sometimes, or just empty 201
-	// We'll mimic returning the put-code for convenience
-	// Create a simple struct for this response
-	type PutCodeResponse struct {
-		XMLName xml.Name `json:"-" xml:"response"`
-		PutCode int      `json:"put-code" xml:"put-code"`
-	}
-
-	writeResponse(w, r, PutCodeResponse{PutCode: newPutCode})
+	writeCreated(w, r, "work")
 }
 
+// handlePutWork answers like ORCID, with the updated item. Nothing is stored,
+// so that is the canned work.
 func handlePutWork(w http.ResponseWriter, r *http.Request) {
-	orcid := r.PathValue("orcid")
-	putCode := r.PathValue("putCode")
-
-	// Update logic would go here
-
-	w.Header().Set("Location", fmt.Sprintf("https://api.orcid.org/v3.0/%s/work/%s", orcid, putCode))
-	w.WriteHeader(http.StatusOK)
-
-	type UpdateResponse struct {
-		XMLName xml.Name `json:"-" xml:"response"`
-		PutCode string   `json:"put-code" xml:"put-code"`
-		Status  string   `json:"status" xml:"status"`
-	}
-
-	writeResponse(w, r, UpdateResponse{PutCode: putCode, Status: "updated"})
+	handleGetWork(w, r)
 }
 
 // Helper structs for employment
@@ -511,10 +482,9 @@ type GenericEmploymentResponse struct {
 	Organization   Org      `json:"organization" xml:"http://www.orcid.org/ns/common organization"`
 }
 
-func handleGetEmployment(w http.ResponseWriter, r *http.Request) {
-	putCode, _ := strconv.Atoi(r.PathValue("putCode"))
-
-	response := GenericEmploymentResponse{
+// mockEmployment is the canned employment returned for any put-code.
+func mockEmployment(putCode int) GenericEmploymentResponse {
+	return GenericEmploymentResponse{
 		PutCode:        putCode,
 		DepartmentName: "Mock Department",
 		RoleTitle:      "Mock Researcher",
@@ -523,38 +493,46 @@ func handleGetEmployment(w http.ResponseWriter, r *http.Request) {
 			Year: Value{Value: "2020"},
 		},
 	}
-	writeResponse(w, r, response)
+}
+
+func handleGetEmployment(w http.ResponseWriter, r *http.Request) {
+	putCode, _ := strconv.Atoi(r.PathValue("putCode"))
+	writeResponse(w, r, mockEmployment(putCode))
 }
 
 func handlePostEmployment(w http.ResponseWriter, r *http.Request) {
-	orcid := r.PathValue("orcid")
-	newPutCode := rand.Intn(999999) + 100000
-
-	w.Header().Set("Location", fmt.Sprintf("https://api.orcid.org/v3.0/%s/employment/%d", orcid, newPutCode))
-	w.WriteHeader(http.StatusCreated)
-
-	type PutCodeResponse struct {
-		XMLName xml.Name `json:"-" xml:"response"`
-		PutCode int      `json:"put-code" xml:"put-code"`
-	}
-
-	writeResponse(w, r, PutCodeResponse{PutCode: newPutCode})
+	writeCreated(w, r, "employment")
 }
 
+// handlePutEmployment answers like ORCID, with the updated item. Nothing is
+// stored, so that is the canned employment.
 func handlePutEmployment(w http.ResponseWriter, r *http.Request) {
-	orcid := r.PathValue("orcid")
-	putCode := r.PathValue("putCode")
+	handleGetEmployment(w, r)
+}
 
-	w.Header().Set("Location", fmt.Sprintf("https://api.orcid.org/v3.0/%s/employment/%s", orcid, putCode))
-	w.WriteHeader(http.StatusOK)
+// writeCreated answers a POST of a new activity like ORCID does: 201 Created,
+// no body, and the new item's URL in the Location header. Clients such as
+// DSpace read the put-code from the end of that URL.
+func writeCreated(w http.ResponseWriter, r *http.Request, activity string) {
+	putCode := rand.Intn(999999) + 100000
+	path := fmt.Sprintf("/v3.0/%s/%s/%d", r.PathValue("orcid"), activity, putCode)
+	w.Header().Set("Location", serverURL(r)+path)
+	w.WriteHeader(http.StatusCreated)
+}
 
-	type UpdateResponse struct {
-		XMLName xml.Name `json:"-" xml:"response"`
-		PutCode string   `json:"put-code" xml:"put-code"`
-		Status  string   `json:"status" xml:"status"`
+// handleDeleteActivity answers a DELETE like ORCID does: 204 No Content.
+func handleDeleteActivity(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// serverURL is the scheme and host the client used to reach this server, so
+// Location headers point back at the mock rather than at orcid.org.
+func serverURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
 	}
-
-	writeResponse(w, r, UpdateResponse{PutCode: putCode, Status: "updated"})
+	return scheme + "://" + r.Host
 }
 
 func handleSearch(w http.ResponseWriter, r *http.Request) {
