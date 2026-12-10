@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
-	"net/url"
 	"os"
 	"reflect"
 	"runtime"
@@ -40,17 +39,6 @@ func getPort() string {
 
 // --- Data Models (simplified; schema-faithful ones live in models/) ---
 
-// TokenResponse represents the OAuth 2.0 response
-type TokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	TokenType    string `json:"token_type"`
-	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int    `json:"expires_in"`
-	Scope        string `json:"scope"`
-	Name         string `json:"name"`
-	ORCID        string `json:"orcid"`
-}
-
 // --- In-Memory Store ---
 
 var (
@@ -64,20 +52,23 @@ var (
 	Version = "dev"
 )
 
-func init() {
-	// Initialize store with demo users
-	people := []struct {
-		orcid, given, family, bio string
-	}{
-		{"0000-0001-2345-6789", "Sofia", "Garcia", "Sofia Garcia is a researcher in the field of Computer Science."},
-		{"0000-0002-1001-2002", "John", "Smith", "John Smith studies Physics."},
-		{"0000-0003-3003-4004", "Wei", "Chen", "Wei Chen is a Biologist."},
-		{"0000-0004-5005-6006", "Priya", "Patel", "Priya Patel works in Chemistry."},
-		{"0000-0005-7007-8008", "Ahmed", "Al-Fayed", "Ahmed Al-Fayed is a Mathematician."},
-		{"0000-0006-9009-0000", "Elena", "Popov", "Elena Popov researches History."},
-	}
+type seed struct {
+	orcid, given, family, bio string
+}
 
-	for _, p := range people {
+// seedPeople are the demo people: the only ORCID iDs that /record, /person and
+// friends know, and the people the login page offers, in this order.
+var seedPeople = []seed{
+	{"0000-0001-2345-6789", "Sofia", "Garcia", "Sofia Garcia is a researcher in the field of Computer Science."},
+	{"0000-0002-1001-2002", "John", "Smith", "John Smith studies Physics."},
+	{"0000-0003-3003-4004", "Wei", "Chen", "Wei Chen is a Biologist."},
+	{"0000-0004-5005-6006", "Priya", "Patel", "Priya Patel works in Chemistry."},
+	{"0000-0005-7007-8008", "Ahmed", "Al-Fayed", "Ahmed Al-Fayed is a Mathematician."},
+	{"0000-0006-9009-0000", "Elena", "Popov", "Elena Popov researches History."},
+}
+
+func init() {
+	for _, p := range seedPeople {
 		rec := createMockRecord(p.orcid, p.given, p.family, p.bio)
 		personStore[p.orcid] = rec
 
@@ -97,6 +88,14 @@ func main() {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, opts))
 	slog.SetDefault(logger)
+
+	if orcid := os.Getenv(autoLoginEnv); orcid != "" {
+		if _, ok := seedPerson(orcid); !ok {
+			slog.Error(autoLoginEnv+" must be one of the seeded ORCID iDs", "value", orcid)
+			os.Exit(1)
+		}
+		fmt.Printf("%s is set: /oauth/authorize signs in as %s without a login page\n", autoLoginEnv, orcid)
+	}
 
 	handler := setupRouter()
 
@@ -283,61 +282,6 @@ func wantsJSON(accept string) bool {
 }
 
 // --- Endpoint Implementations ---
-
-func handleToken(w http.ResponseWriter, r *http.Request) {
-	// Parse form data
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid request", http.StatusBadRequest)
-		return
-	}
-
-	// Mock response
-	resp := TokenResponse{
-		AccessToken:  "mock-access-token-12345",
-		TokenType:    "bearer",
-		RefreshToken: "mock-refresh-token-67890",
-		ExpiresIn:    631138518, // ~20 years
-		Scope:        "/read-limited /activities/update",
-		Name:         "Sofia Garcia",
-		ORCID:        "0000-0001-2345-6789",
-	}
-
-	// Token endpoint always returns JSON
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(resp)
-}
-
-func handleAuthorize(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
-	redirectURI := query.Get("redirect_uri")
-	state := query.Get("state")
-
-	if redirectURI == "" {
-		http.Error(w, "Missing redirect_uri", http.StatusBadRequest)
-		return
-	}
-	target, err := url.Parse(redirectURI)
-	if err != nil || !target.IsAbs() {
-		http.Error(w, "Invalid redirect_uri", http.StatusBadRequest)
-		return
-	}
-
-	// In a real app, we would show a login screen here.
-	// Since this is a mock, we immediately redirect with a code.
-
-	// The redirect URI may already have a query string, which must be kept
-	// (RFC 6749 section 3.1.2), so the new parameters are appended to it.
-	params := url.Values{"code": {"mock-auth-code-12345"}}
-	if state != "" {
-		params.Set("state", state)
-	}
-	if target.RawQuery != "" {
-		target.RawQuery += "&"
-	}
-	target.RawQuery += params.Encode()
-
-	http.Redirect(w, r, target.String(), http.StatusFound)
-}
 
 // lookupRecord finds the seeded record for the request's {orcid}, or sends
 // ORCID's 404 error and returns nil.
