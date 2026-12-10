@@ -3,29 +3,29 @@ package models
 import "encoding/xml"
 
 type Person struct {
-	XMLName            xml.Name            `xml:"http://www.orcid.org/ns/person person"`
-	XmlnsCommon        string              `xml:"xmlns:common,attr,omitempty"`
-	XmlnsPerson        string              `xml:"xmlns:person,attr,omitempty"`
-	XmlnsPersonal      string              `xml:"xmlns:personal-details,attr,omitempty"`
-	XmlnsOtherName     string              `xml:"xmlns:other-name,attr,omitempty"`
-	XmlnsResearcherUrl string              `xml:"xmlns:researcher-url,attr,omitempty"`
-	XmlnsEmail         string              `xml:"xmlns:email,attr,omitempty"`
-	XmlnsAddress       string              `xml:"xmlns:address,attr,omitempty"`
-	XmlnsKeyword       string              `xml:"xmlns:keyword,attr,omitempty"`
-	XmlnsExternalId    string              `xml:"xmlns:external-identifier,attr,omitempty"`
-	XmlnsXsi           string              `xml:"xmlns:xsi,attr,omitempty"`
-	XsiSchemaLocation  string              `xml:"http://www.w3.org/2001/XMLSchema-instance schemaLocation,attr,omitempty"`
+	XMLName            xml.Name `xml:"http://www.orcid.org/ns/person person"`
+	XmlnsCommon        string   `xml:"xmlns:common,attr,omitempty"`
+	XmlnsPerson        string   `xml:"xmlns:person,attr,omitempty"`
+	XmlnsPersonal      string   `xml:"xmlns:personal-details,attr,omitempty"`
+	XmlnsOtherName     string   `xml:"xmlns:other-name,attr,omitempty"`
+	XmlnsResearcherUrl string   `xml:"xmlns:researcher-url,attr,omitempty"`
+	XmlnsEmail         string   `xml:"xmlns:email,attr,omitempty"`
+	XmlnsAddress       string   `xml:"xmlns:address,attr,omitempty"`
+	XmlnsKeyword       string   `xml:"xmlns:keyword,attr,omitempty"`
+	XmlnsExternalId    string   `xml:"xmlns:external-identifier,attr,omitempty"`
+	XmlnsXsi           string   `xml:"xmlns:xsi,attr,omitempty"`
+	XsiSchemaLocation  string   `xml:"http://www.w3.org/2001/XMLSchema-instance schemaLocation,attr,omitempty"`
 
-	LastModifiedDate   *string             `xml:"http://www.orcid.org/ns/common last-modified-date"`
-	Name               *PersonName         `xml:"http://www.orcid.org/ns/person name"`
-	OtherNames         *OtherNames         `xml:"http://www.orcid.org/ns/other-name other-names"`
-	Biography          *Biography          `xml:"http://www.orcid.org/ns/person biography"`
-	ResearcherUrls     *ResearcherUrls     `xml:"http://www.orcid.org/ns/researcher-url researcher-urls"`
-	Emails             *Emails             `xml:"http://www.orcid.org/ns/email emails"`
-	Addresses          *Addresses          `xml:"http://www.orcid.org/ns/address addresses"`
-	Keywords           *Keywords           `xml:"http://www.orcid.org/ns/keyword keywords"`
+	LastModifiedDate    *string              `xml:"http://www.orcid.org/ns/common last-modified-date"`
+	Name                *PersonName          `xml:"http://www.orcid.org/ns/person name"`
+	OtherNames          *OtherNames          `xml:"http://www.orcid.org/ns/other-name other-names"`
+	Biography           *Biography           `xml:"http://www.orcid.org/ns/person biography"`
+	ResearcherUrls      *ResearcherUrls      `xml:"http://www.orcid.org/ns/researcher-url researcher-urls"`
+	Emails              *Emails              `xml:"http://www.orcid.org/ns/email emails"`
+	Addresses           *Addresses           `xml:"http://www.orcid.org/ns/address addresses"`
+	Keywords            *Keywords            `xml:"http://www.orcid.org/ns/keyword keywords"`
 	ExternalIdentifiers *ExternalIdentifiers `xml:"http://www.orcid.org/ns/external-identifier external-identifiers"`
-	Path               string              `xml:"path,attr,omitempty"`
+	Path                string               `xml:"path,attr,omitempty"`
 }
 
 type PersonName struct {
