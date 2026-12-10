@@ -41,26 +41,37 @@ the request body for debug logging and then puts it back, sets
 `Access-Control-Allow-Origin: *`, and logs the status and duration.
 
 **Content negotiation lives in `writeResponse`.** Paths under `/v3.0/` return
-XML unless the `Accept` header contains `application/json`. All other paths
-return JSON. `handleToken` skips `writeResponse` and always writes JSON. New
-`/v3.0/` handlers should go through `writeResponse`, and their structs need both
-`xml` and `json` tags.
+XML unless `wantsJSON` finds that the `Accept` header prefers a JSON type
+(`application/json`, `application/vnd.orcid+json`, `application/orcid+json`).
+All other paths return JSON. `handleToken` skips `writeResponse` and always
+writes JSON; DSpace parses it strictly, so don't add fields to `TokenResponse`.
+New `/v3.0/` handlers should go through `writeResponse` (or `writeError`, which
+sends ORCID's `error:error` body), and their structs need both `xml` and `json`
+tags. XML tags must be namespace-qualified (`xml:"http://www.orcid.org/ns/work work"`):
+a prefixed tag like `xml:"work:work"` is written with no `xmlns` declaration,
+which strict parsers such as JAXB reject. `assertORCIDXML` in `main_test.go`
+catches that.
 
 **Endpoints** (see `setupRouter` for the full list): `POST /oauth/token`,
 `GET /oauth/authorize`, `GET /v3.0/{orcid}/record`, `GET /v3.0/{orcid}/person`,
-GET/POST/PUT for `work` and `employment`, and `GET /v3.0/search`.
+GET/POST/PUT/DELETE for `work` and `employment`, and `GET /v3.0/search`.
 
-**The OAuth flow is fully canned.** `/oauth/authorize` needs `redirect_uri`. It
-redirects at once with a fixed `code`, plus `state` if one was passed in.
+**The OAuth flow is fully canned.** `/oauth/authorize` needs an absolute
+`redirect_uri`. It redirects at once with a fixed `code`, plus `state` if one
+was passed in, appended to any query string the redirect URI already has.
 `/oauth/token` ignores its inputs and always returns the same token for Sofia
 Garcia (`0000-0001-2345-6789`).
 
 **Seed data.** `init()` builds six demo people with `createMockRecord`. Only
 those ORCIDs resolve for `record` and `person`; any other ORCID gets a 404. The
-work and employment handlers accept any ORCID and return static bodies. POST
-returns a random put-code with a `Location` header. Nothing is stored:
+work and employment handlers accept any ORCID and return static bodies. As in
+ORCID, POST returns 201 with no body and a `Location` ending in a random
+put-code (pointing back at this server), PUT returns 200 with the item, and
+DELETE returns 204. Nothing is stored:
 `dataStore` is allocated but unused, so writes never show up in later reads.
-Search returns one fixed result, or a 500 if `q` contains "error".
+Search returns one fixed result, or a 500 if `q` contains "error". Seed emails
+are `verified="true"` and `primary="true"`: DSpace's ORCID login ignores
+unverified emails, so without those attributes new users can't log in.
 
 ## Two model styles (there is a migration in progress)
 
@@ -74,8 +85,11 @@ Search returns one fixed result, or a 500 if `q` contains "error".
   comparing structs. `models/testdata/record.xml` is a full record sample that
   no model covers yet.
 - **`main.go`**: older simplified structs (`OrcidRecord`, `Activities`,
-  `WorkSummary`, `SearchResponse`, `GenericWorkResponse`, and so on). Their XML
-  tags have no namespaces, so they don't match ORCID's real XML.
+  `WorkSummary`, `SearchResponse`, `GenericWorkResponse`, and so on). The
+  search, work, employment and error structs now carry ORCID namespaces, but
+  they cover only a few fields. `OrcidRecord`'s root and its activities summary
+  are still unnamespaced, so `/record` XML doesn't match ORCID's yet (its
+  `orcid-identifier` and `person` parts do).
 
 To add a new schema-faithful model, follow the `Person` pattern: put the struct
 in `models/`, add a real sample to `models/testdata/`, write a round-trip test,
