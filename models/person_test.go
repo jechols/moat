@@ -38,6 +38,38 @@ func TestPersonRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEmailsRoundTrip(t *testing.T) {
+	// emails.xml is ORCID's read sample, whose addresses carry the primary,
+	// verified and put-code attributes that person.xml's sample omits.
+	originalData, err := os.ReadFile("testdata/emails.xml")
+	if err != nil {
+		t.Fatalf("Failed to read test file: %v", err)
+	}
+
+	// Emails has no XMLName of its own (Person's field tag names it), so give
+	// it a root element here.
+	type emailsDoc struct {
+		XMLName           xml.Name `xml:"http://www.orcid.org/ns/email emails"`
+		XsiSchemaLocation string   `xml:"http://www.w3.org/2001/XMLSchema-instance schemaLocation,attr,omitempty"`
+		Emails
+	}
+
+	var doc emailsDoc
+	if err := xml.Unmarshal(originalData, &doc); err != nil {
+		t.Fatalf("Failed to unmarshal original XML: %v", err)
+	}
+
+	generatedData, err := xml.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatalf("Failed to marshal emails: %v", err)
+	}
+
+	if err := assertXMLEqual(originalData, generatedData); err != nil {
+		t.Errorf("XML Round-trip verification failed: %v", err)
+		t.Logf("Generated XML:\n%s", string(generatedData))
+	}
+}
+
 // assertXMLEqual compares two XML byte slices for semantic equality.
 // It ignores whitespace, attribute order, and namespace prefixes (by resolving them).
 func assertXMLEqual(xml1, xml2 []byte) error {

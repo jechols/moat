@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -181,6 +182,52 @@ func TestHandleGetPerson(t *testing.T) {
 
 	if person.Name.GivenNames != "Sofia" {
 		t.Errorf("Expected given name Sofia, got %s", person.Name.GivenNames)
+	}
+}
+
+// TestGetPersonXMLForDSpace fetches /person the way DSpace's ORCID login does
+// (no Accept header, so XML) and checks the fields it reads. DSpace only uses
+// emails marked verified="true", preferring primary="true", so a mock email
+// without those attributes leaves new users unable to log in.
+func TestGetPersonXMLForDSpace(t *testing.T) {
+	orcid := "0000-0001-2345-6789"
+	req := httptest.NewRequest("GET", "/v3.0/"+orcid+"/person", nil)
+	req.Header.Set("Authorization", "Bearer mock-access-token-12345")
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected status OK, got %v", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "xml") {
+		t.Fatalf("Expected XML by default, got Content-Type %q", ct)
+	}
+
+	var person models.Person
+	if err := xml.Unmarshal(w.Body.Bytes(), &person); err != nil {
+		t.Fatalf("Failed to unmarshal person XML: %v", err)
+	}
+	if person.Name == nil || person.Name.GivenNames != "Sofia" || person.Name.FamilyName != "Garcia" {
+		t.Errorf("Expected name Sofia Garcia, got %+v", person.Name)
+	}
+	if person.Name != nil && person.Name.Visibility != "public" {
+		t.Errorf("Expected lowercase visibility \"public\", got %q", person.Name.Visibility)
+	}
+
+	// Same selection as DSpace's OrcidAuthenticationBean.getEmail.
+	var chosen string
+	if person.Emails != nil {
+		for _, e := range person.Emails.Emails {
+			if e.Verified == nil || !*e.Verified || e.Email == "" {
+				continue
+			}
+			if chosen == "" || (e.Primary != nil && *e.Primary) {
+				chosen = e.Email
+			}
+		}
+	}
+	if chosen != "sofia.garcia@mock.edu" {
+		t.Errorf("Expected a verified email sofia.garcia@mock.edu, got %q", chosen)
 	}
 }
 

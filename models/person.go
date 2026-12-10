@@ -74,11 +74,19 @@ type ResearcherUrl struct {
 }
 
 type Emails struct {
-	Emails []*Email `xml:"http://www.orcid.org/ns/email email"`
+	Path             string   `xml:"path,attr,omitempty"`
+	LastModifiedDate *string  `xml:"http://www.orcid.org/ns/common last-modified-date"`
+	Emails           []*Email `xml:"http://www.orcid.org/ns/email email"`
 }
 
+// Email is one address on a record. DSpace (and other clients) only trust
+// addresses marked verified, and prefer the one marked primary, so mock data
+// should set both.
 type Email struct {
 	Visibility       string  `xml:"visibility,attr,omitempty"`
+	PutCode          string  `xml:"put-code,attr,omitempty"`
+	Verified         *bool   `xml:"verified,attr,omitempty"`
+	Primary          *bool   `xml:"primary,attr,omitempty"`
 	CreatedDate      *string `xml:"http://www.orcid.org/ns/common created-date"`
 	LastModifiedDate *string `xml:"http://www.orcid.org/ns/common last-modified-date"`
 	Source           *Source `xml:"http://www.orcid.org/ns/common source"`

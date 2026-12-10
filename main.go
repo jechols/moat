@@ -556,11 +556,12 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 	now := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 	strPtr := func(s string) *string { return &s }
+	yes := true
 
 	person := models.Person{
-		Path: orcid,
+		Path: "/" + orcid + "/person",
 		Name: &models.PersonName{
-			Visibility:       "PUBLIC",
+			Visibility:       "public",
 			CreatedDate:      strPtr(now),
 			LastModifiedDate: strPtr(now),
 			GivenNames:       givenName,
@@ -568,7 +569,7 @@ func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 			CreditName:       fmt.Sprintf("%s. %s", string(givenName[0]), familyName),
 		},
 		Biography: &models.Biography{
-			Visibility:       "PUBLIC",
+			Visibility:       "public",
 			CreatedDate:      strPtr(now),
 			LastModifiedDate: strPtr(now),
 			Content:          bio,
@@ -576,7 +577,9 @@ func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 		Emails: &models.Emails{
 			Emails: []*models.Email{
 				{
-					Visibility:       "PUBLIC",
+					Visibility:       "public",
+					Verified:         &yes,
+					Primary:          &yes,
 					CreatedDate:      strPtr(now),
 					LastModifiedDate: strPtr(now),
 					Email:            fmt.Sprintf("%s.%s@mock.edu", strings.ToLower(givenName), strings.ToLower(familyName)),
@@ -597,7 +600,7 @@ func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 			LastModifiedDate: strPtr(now),
 			ResearcherUrls: []*models.ResearcherUrl{
 				{
-					Visibility:       "PUBLIC",
+					Visibility:       "public",
 					CreatedDate:      strPtr(now),
 					LastModifiedDate: strPtr(now),
 					UrlName:          "Personal Website",
