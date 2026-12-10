@@ -183,8 +183,8 @@ func TestHandleGetPerson(t *testing.T) {
 		t.Errorf("Failed to decode response: %v", err)
 	}
 
-	if person.Name.GivenNames != "Sofia" {
-		t.Errorf("Expected given name Sofia, got %s", person.Name.GivenNames)
+	if person.Name == nil || person.Name.GivenNames == nil || person.Name.GivenNames.Value != "Sofia" {
+		t.Errorf("Expected given name Sofia, got %+v", person.Name)
 	}
 }
 
@@ -210,7 +210,8 @@ func TestGetPersonXMLForDSpace(t *testing.T) {
 	if err := xml.Unmarshal(w.Body.Bytes(), &person); err != nil {
 		t.Fatalf("Failed to unmarshal person XML: %v", err)
 	}
-	if person.Name == nil || person.Name.GivenNames != "Sofia" || person.Name.FamilyName != "Garcia" {
+	if person.Name == nil || person.Name.GivenNames == nil || person.Name.GivenNames.Value != "Sofia" ||
+		person.Name.FamilyName == nil || person.Name.FamilyName.Value != "Garcia" {
 		t.Errorf("Expected name Sofia Garcia, got %+v", person.Name)
 	}
 	if person.Name != nil && person.Name.Visibility != "public" {
@@ -516,5 +517,62 @@ func TestErrorBodies(t *testing.T) {
 				t.Errorf("Unexpected error body: %v", body)
 			}
 		})
+	}
+}
+
+// TestGetPersonJSONShape reads /person as untyped JSON, so it checks ORCID's
+// key names and value wrapping rather than round-tripping through our structs.
+func TestGetPersonJSONShape(t *testing.T) {
+	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/person", nil)
+	req.Header.Set("Accept", "application/vnd.orcid+json")
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+
+	var person map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &person); err != nil {
+		t.Fatalf("Failed to decode person JSON: %v\n%s", err, w.Body.String())
+	}
+	get := func(v any, path ...any) any {
+		for _, p := range path {
+			switch p := p.(type) {
+			case string:
+				m, _ := v.(map[string]any)
+				v = m[p]
+			case int:
+				l, _ := v.([]any)
+				if p >= len(l) {
+					return nil
+				}
+				v = l[p]
+			}
+		}
+		return v
+	}
+
+	checks := []struct {
+		path []any
+		want any
+	}{
+		{[]any{"name", "given-names", "value"}, "Sofia"},
+		{[]any{"name", "family-name", "value"}, "Garcia"},
+		{[]any{"name", "visibility"}, "public"},
+		{[]any{"biography", "content"}, "Sofia Garcia is a researcher in the field of Computer Science."},
+		{[]any{"emails", "email", 0, "email"}, "sofia.garcia@mock.edu"},
+		{[]any{"emails", "email", 0, "verified"}, true},
+		{[]any{"emails", "email", 0, "primary"}, true},
+		{[]any{"emails", "email", 0, "source", "source-name", "value"}, "MOAT Service"},
+		{[]any{"researcher-urls", "researcher-url", 0, "url-name"}, "Personal Website"},
+		{[]any{"researcher-urls", "researcher-url", 0, "url", "value"}, "https://sofia.garcia.mock"},
+	}
+	for _, c := range checks {
+		if got := get(person, c.path...); got != c.want {
+			t.Errorf("%v = %#v, want %#v", c.path, got, c.want)
+		}
+	}
+	if _, ok := get(person, "name", "created-date", "value").(float64); !ok {
+		t.Errorf("Expected name.created-date to be {\"value\": <epoch millis>}, got %#v", get(person, "name", "created-date"))
+	}
+	if _, ok := person["XMLName"]; ok {
+		t.Error("JSON should not include Go's XMLName field")
 	}
 }

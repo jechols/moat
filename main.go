@@ -585,24 +585,31 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
-	now := time.Now().UTC().Format("2006-01-02T15:04:05Z")
-	strPtr := func(s string) *string { return &s }
+	now := models.NewDate(time.Now())
 	yes := true
+	source := &models.Source{
+		SourceOrcid: &models.OrcidId{
+			Uri:  fmt.Sprintf("https://orcid.org/%s", orcid),
+			Path: orcid,
+			Host: "orcid.org",
+		},
+		SourceName: &models.SourceName{Value: "MOAT Service"},
+	}
 
 	person := models.Person{
 		Path: "/" + orcid + "/person",
 		Name: &models.PersonName{
 			Visibility:       "public",
-			CreatedDate:      strPtr(now),
-			LastModifiedDate: strPtr(now),
-			GivenNames:       givenName,
-			FamilyName:       familyName,
-			CreditName:       fmt.Sprintf("%s. %s", string(givenName[0]), familyName),
+			CreatedDate:      now,
+			LastModifiedDate: now,
+			GivenNames:       &models.Value{Value: givenName},
+			FamilyName:       &models.Value{Value: familyName},
+			CreditName:       &models.Value{Value: fmt.Sprintf("%s. %s", string(givenName[0]), familyName)},
 		},
 		Biography: &models.Biography{
 			Visibility:       "public",
-			CreatedDate:      strPtr(now),
-			LastModifiedDate: strPtr(now),
+			CreatedDate:      now,
+			LastModifiedDate: now,
 			Content:          bio,
 		},
 		Emails: &models.Emails{
@@ -611,41 +618,23 @@ func createMockRecord(orcid, givenName, familyName, bio string) OrcidRecord {
 					Visibility:       "public",
 					Verified:         &yes,
 					Primary:          &yes,
-					CreatedDate:      strPtr(now),
-					LastModifiedDate: strPtr(now),
+					CreatedDate:      now,
+					LastModifiedDate: now,
 					Email:            fmt.Sprintf("%s.%s@mock.edu", strings.ToLower(givenName), strings.ToLower(familyName)),
-					Source: &models.Source{
-						SourceOrcid: &models.SourceOrcid{
-							Uri:  fmt.Sprintf("https://orcid.org/%s", orcid),
-							Path: orcid,
-							Host: "orcid.org",
-						},
-						SourceName: &models.SourceName{
-							Value: "MOAT Service",
-						},
-					},
+					Source:           source,
 				},
 			},
 		},
 		ResearcherUrls: &models.ResearcherUrls{
-			LastModifiedDate: strPtr(now),
+			LastModifiedDate: now,
 			ResearcherUrls: []*models.ResearcherUrl{
 				{
 					Visibility:       "public",
-					CreatedDate:      strPtr(now),
-					LastModifiedDate: strPtr(now),
+					CreatedDate:      now,
+					LastModifiedDate: now,
 					UrlName:          "Personal Website",
-					Url:              fmt.Sprintf("https://%s.%s.mock", strings.ToLower(givenName), strings.ToLower(familyName)),
-					Source: &models.Source{
-						SourceOrcid: &models.SourceOrcid{
-							Uri:  fmt.Sprintf("https://orcid.org/%s", orcid),
-							Path: orcid,
-							Host: "orcid.org",
-						},
-						SourceName: &models.SourceName{
-							Value: "MOAT Service",
-						},
-					},
+					Url:              &models.Value{Value: fmt.Sprintf("https://%s.%s.mock", strings.ToLower(givenName), strings.ToLower(familyName))},
+					Source:           source,
 				},
 			},
 		},
