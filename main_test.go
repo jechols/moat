@@ -111,7 +111,7 @@ func TestGetPersonXMLForDSpace(t *testing.T) {
 
 func TestHandleGetWork(t *testing.T) {
 	handler := setupRouter()
-	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/work/123", nil)
+	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/work/123456", nil)
 	w := httptest.NewRecorder()
 
 	handler.ServeHTTP(w, req)
@@ -249,7 +249,7 @@ func TestActivityAndSearchXMLNamespaces(t *testing.T) {
 		{"/v3.0/0000-0001-2345-6789/person", "http://www.orcid.org/ns/person", "person"},
 		{"/v3.0/0000-0001-2345-6789/works", "http://www.orcid.org/ns/activities", "works"},
 		{"/v3.0/0000-0001-2345-6789/employments", "http://www.orcid.org/ns/activities", "employments"},
-		{"/v3.0/0000-0001-2345-6789/work/123", "http://www.orcid.org/ns/work", "work"},
+		{"/v3.0/0000-0001-2345-6789/work/123456", "http://www.orcid.org/ns/work", "work"},
 		{"/v3.0/0000-0001-2345-6789/employment/123", "http://www.orcid.org/ns/employment", "employment"},
 		{"/v3.0/search?q=test", "http://www.orcid.org/ns/search", "search"},
 	}
@@ -267,7 +267,7 @@ func TestActivityAndSearchXMLNamespaces(t *testing.T) {
 }
 
 func TestGetWorkXMLFields(t *testing.T) {
-	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/work/123", nil)
+	req := httptest.NewRequest("GET", "/v3.0/0000-0001-2345-6789/work/123456", nil)
 	w := httptest.NewRecorder()
 	setupRouter().ServeHTTP(w, req)
 
@@ -283,7 +283,7 @@ func TestGetWorkXMLFields(t *testing.T) {
 	if err := xml.Unmarshal(w.Body.Bytes(), &work); err != nil {
 		t.Fatalf("Failed to unmarshal work XML: %v", err)
 	}
-	if work.PutCode != 123 || work.Title == "" || work.Type != "journal-article" || work.Year == "" {
+	if work.PutCode != 123456 || work.Title == "" || work.Type != "journal-article" || work.Year == "" {
 		t.Errorf("Unexpected work fields: %+v\n%s", work, w.Body.String())
 	}
 }
@@ -305,8 +305,10 @@ func TestSearchXMLNumFound(t *testing.T) {
 	}
 }
 
+// TestActivityWrites checks the canned employment writes; works are stored
+// and validated, and works_test.go covers them.
 func TestActivityWrites(t *testing.T) {
-	for _, activity := range []string{"work", "employment"} {
+	for _, activity := range []string{"employment"} {
 		base := "/v3.0/0000-0001-2345-6789/" + activity
 
 		t.Run("POST "+activity, func(t *testing.T) {

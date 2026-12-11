@@ -42,9 +42,8 @@ func getPort() string {
 // --- In-Memory Store ---
 
 var (
-	// Store works and employments by ORCID -> PutCode -> Data
-	// For simplicity, we store raw JSON bytes to mock persistence
-	dataStore   = make(map[string]map[string]map[int][]byte)
+	// personStore holds each seeded person's record, without its works,
+	// which are in workStore (works.go). storeMutex guards both.
 	personStore = make(map[string]*models.Record)
 	storeMutex  sync.RWMutex
 
@@ -69,14 +68,9 @@ var seedPeople = []seed{
 
 func init() {
 	for _, p := range seedPeople {
-		rec := createMockRecord(p.orcid, p.given, p.family, p.bio)
-		personStore[p.orcid] = rec
-
-		dataStore[p.orcid] = map[string]map[int][]byte{
-			"work":       make(map[int][]byte),
-			"employment": make(map[int][]byte),
-		}
+		personStore[p.orcid] = createMockRecord(p.orcid, p.given, p.family, p.bio)
 	}
+	seedWorkStore()
 }
 
 // --- Handlers ---
@@ -123,7 +117,7 @@ func setupRouter() http.Handler {
 	mux.HandleFunc("GET /v3.0/{orcid}/work/{putCode}", handleGetWork)
 	mux.HandleFunc("POST /v3.0/{orcid}/work", handlePostWork)
 	mux.HandleFunc("PUT /v3.0/{orcid}/work/{putCode}", handlePutWork)
-	mux.HandleFunc("DELETE /v3.0/{orcid}/work/{putCode}", handleDeleteActivity)
+	mux.HandleFunc("DELETE /v3.0/{orcid}/work/{putCode}", handleDeleteWork)
 
 	// 4. Employment (GET, POST, PUT, DELETE)
 	mux.HandleFunc("GET /v3.0/{orcid}/employments", handleGetEmployments)
@@ -229,14 +223,22 @@ type OrcidError struct {
 	ResponseCode     int      `json:"response-code" xml:"http://www.orcid.org/ns/error response-code"`
 	DeveloperMessage string   `json:"developer-message" xml:"http://www.orcid.org/ns/error developer-message"`
 	UserMessage      string   `json:"user-message,omitempty" xml:"http://www.orcid.org/ns/error user-message,omitempty"`
+	ErrorCode        int      `json:"error-code,omitempty" xml:"http://www.orcid.org/ns/error error-code,omitempty"`
 }
 
 // writeError sends an ORCID-style error body in the negotiated format.
 func writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	writeErrorCode(w, r, status, 0, message)
+}
+
+// writeErrorCode is writeError with one of ORCID's numbered error codes (as
+// listed in api_en.properties in ORCID-Source), or 0 for none.
+func writeErrorCode(w http.ResponseWriter, r *http.Request, status, code int, message string) {
 	writeResponseStatus(w, r, status, OrcidError{
 		ResponseCode:     status,
 		DeveloperMessage: fmt.Sprintf("%d %s: %s", status, http.StatusText(status), message),
 		UserMessage:      message,
+		ErrorCode:        code,
 	})
 }
 
@@ -291,27 +293,29 @@ func lookupRecord(w http.ResponseWriter, r *http.Request) *models.Record {
 	storeMutex.RUnlock()
 
 	if !ok {
-		writeError(w, r, http.StatusNotFound, "The resource was not found.")
+		writeErrorCode(w, r, http.StatusNotFound, 9016, "The resource was not found.")
 		return nil
 	}
 	return record
 }
 
+// handleGetRecord answers with the person's record and their current works.
 func handleGetRecord(w http.ResponseWriter, r *http.Request) {
-	if record := lookupRecord(w, r); record != nil {
-		writeResponse(w, r, record)
+	record := lookupRecord(w, r)
+	if record == nil {
+		return
 	}
+	activities := *record.ActivitiesSummary
+	activities.Works = worksSummary(r.PathValue("orcid"))
+	activities.LastModifiedDate = laterDate(activities.LastModifiedDate, activities.Works.LastModifiedDate)
+	withWorks := *record
+	withWorks.ActivitiesSummary = &activities
+	writeResponse(w, r, &withWorks)
 }
 
 func handleGetPerson(w http.ResponseWriter, r *http.Request) {
 	if record := lookupRecord(w, r); record != nil {
 		writeResponse(w, r, record.Person)
-	}
-}
-
-func handleGetWorks(w http.ResponseWriter, r *http.Request) {
-	if record := lookupRecord(w, r); record != nil {
-		writeResponse(w, r, record.ActivitiesSummary.Works)
 	}
 }
 
@@ -321,43 +325,9 @@ func handleGetEmployments(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// --- Generic Activity Handlers ---
+// --- Single employments (canned; works are in works.go) ---
 
-// Helper struct for generic responses (needs XML tags too)
-type GenericWorkResponse struct {
-	XMLName         xml.Name          `json:"-" xml:"http://www.orcid.org/ns/work work"`
-	PutCode         int               `json:"put-code" xml:"put-code,attr"`
-	Title           *models.WorkTitle `json:"title" xml:"http://www.orcid.org/ns/work title"`
-	Type            string            `json:"type" xml:"http://www.orcid.org/ns/work type"`
-	PublicationDate *models.FuzzyDate `json:"publication-date" xml:"http://www.orcid.org/ns/common publication-date"`
-}
-
-// mockWork is the canned work returned for any put-code.
-func mockWork(putCode int) GenericWorkResponse {
-	return GenericWorkResponse{
-		Type:            "journal-article",
-		PutCode:         putCode,
-		Title:           &models.WorkTitle{Title: &models.Value{Value: "Retrieved Mock Work"}},
-		PublicationDate: &models.FuzzyDate{Year: &models.Value{Value: "2023"}},
-	}
-}
-
-func handleGetWork(w http.ResponseWriter, r *http.Request) {
-	putCode, _ := strconv.Atoi(r.PathValue("putCode"))
-	writeResponse(w, r, mockWork(putCode))
-}
-
-func handlePostWork(w http.ResponseWriter, r *http.Request) {
-	writeCreated(w, r, "work")
-}
-
-// handlePutWork answers like ORCID, with the updated item. Nothing is stored,
-// so that is the canned work.
-func handlePutWork(w http.ResponseWriter, r *http.Request) {
-	handleGetWork(w, r)
-}
-
-// Helper structs for employment
+// GenericEmploymentResponse is a simplified employment, covering a few fields.
 type GenericEmploymentResponse struct {
 	XMLName        xml.Name             `json:"-" xml:"http://www.orcid.org/ns/employment employment"`
 	PutCode        int                  `json:"put-code" xml:"put-code,attr"`
@@ -387,7 +357,7 @@ func handleGetEmployment(w http.ResponseWriter, r *http.Request) {
 }
 
 func handlePostEmployment(w http.ResponseWriter, r *http.Request) {
-	writeCreated(w, r, "employment")
+	writeCreated(w, r, "employment", rand.Int63n(900_000_000)+100_000_000)
 }
 
 // handlePutEmployment answers like ORCID, with the updated item. Nothing is
@@ -399,14 +369,14 @@ func handlePutEmployment(w http.ResponseWriter, r *http.Request) {
 // writeCreated answers a POST of a new activity like ORCID does: 201 Created,
 // no body, and the new item's URL in the Location header. Clients such as
 // DSpace read the put-code from the end of that URL.
-func writeCreated(w http.ResponseWriter, r *http.Request, activity string) {
-	putCode := rand.Intn(999999) + 100000
+func writeCreated(w http.ResponseWriter, r *http.Request, activity string, putCode int64) {
 	path := fmt.Sprintf("/v3.0/%s/%s/%d", r.PathValue("orcid"), activity, putCode)
 	w.Header().Set("Location", serverURL(r)+path)
 	w.WriteHeader(http.StatusCreated)
 }
 
 // handleDeleteActivity answers a DELETE like ORCID does: 204 No Content.
+// Employments use it; nothing is stored, so there is nothing to remove.
 func handleDeleteActivity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -446,10 +416,10 @@ func handleSearch(w http.ResponseWriter, r *http.Request) {
 	writeResponse(w, r, resp)
 }
 
-func createMockRecord(orcid, givenName, familyName, bio string) *models.Record {
-	now := models.NewDate(time.Now())
-	yes := true
-	source := &models.Source{
+// personSource credits an item to the person themselves, as if they had added
+// it on orcid.org.
+func personSource(orcid string) *models.Source {
+	return &models.Source{
 		SourceOrcid: &models.OrcidId{
 			Uri:  fmt.Sprintf("https://orcid.org/%s", orcid),
 			Path: orcid,
@@ -457,6 +427,14 @@ func createMockRecord(orcid, givenName, familyName, bio string) *models.Record {
 		},
 		SourceName: &models.SourceName{Value: "MOAT Service"},
 	}
+}
+
+// createMockRecord builds a seeded person's record. Its works are left out:
+// handleGetRecord adds them from workStore.
+func createMockRecord(orcid, givenName, familyName, bio string) *models.Record {
+	now := models.NewDate(time.Now())
+	yes := true
+	source := personSource(orcid)
 
 	person := models.Person{
 		Path: "/" + orcid + "/person",
@@ -547,30 +525,6 @@ func createMockRecord(orcid, givenName, familyName, bio string) *models.Record {
 									Name:    "Mock University",
 									Address: &models.OrganizationAddress{City: "Mock City", Country: "US"},
 								},
-							},
-						},
-					},
-				},
-			},
-			Works: &models.Works{
-				Path:             "/" + orcid + "/works",
-				LastModifiedDate: now,
-				Groups: []*models.WorkGroup{
-					{
-						LastModifiedDate: now,
-						ExternalIds:      &models.ExternalIds{},
-						Summaries: []*models.WorkSummary{
-							{
-								PutCode:          putCode(123456),
-								Path:             "/" + orcid + "/work/123456",
-								Visibility:       "public",
-								DisplayIndex:     "0",
-								CreatedDate:      now,
-								LastModifiedDate: now,
-								Source:           source,
-								Title:            &models.WorkTitle{Title: &models.Value{Value: "Mock Paper Title"}},
-								Type:             "journal-article",
-								PublicationDate:  &models.FuzzyDate{Year: &models.Value{Value: "2023"}},
 							},
 						},
 					},
