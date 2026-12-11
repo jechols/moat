@@ -80,9 +80,10 @@ hasn't signed in yet.
 
 ### Pushing works (such as theses) to ORCID
 
-DSpace's ORCID synchronization is off by default; turn it on with
-`orcid.synchronization-enabled = true`. Connecting a researcher profile to
-ORCID uses the same login page. DSpace then pushes publications as ORCID works:
+These notes come from DSpace 9.4's code. DSpace's ORCID synchronization is
+off by default; turn it on with `orcid.synchronization-enabled = true`.
+Connecting a researcher profile to ORCID uses the same login page. DSpace then
+pushes publications as ORCID works:
 
 - Each work is identified by the item's handle (an external ID of type
   `handle`, relationship `self`), and the handle URL becomes the work's `url`.
@@ -90,6 +91,10 @@ ORCID uses the same login page. DSpace then pushes publications as ORCID works:
   `config/crosswalks/orcid/mapConverter-dspace-to-orcid-publication-type.properties`.
   `Thesis` maps to `dissertation-thesis`. A `dc.type` that isn't in that file
   becomes `undefined`, which ORCID accepts, so check the type of what arrives.
+- DSpace checks each work itself before sending it: it needs a title, a type
+  and at least one external ID (the handle counts), and a publication year,
+  if given, from 1900 on. A work that fails never reaches MOAT, and DSpace
+  doesn't record it in its ORCID queue history.
 - To see what arrived, open `/v3.0/{orcid}/works` or `/v3.0/{orcid}/work/{putCode}`
   in a browser. MOAT's log shows each request's body, so you can see exactly
   what DSpace sent. If MOAT refuses a work, DSpace records ORCID's error

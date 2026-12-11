@@ -63,9 +63,9 @@ func TestHandleGetPerson(t *testing.T) {
 }
 
 // TestGetPersonXMLForDSpace fetches /person the way DSpace's ORCID login does
-// (no Accept header, so XML) and checks the fields it reads. DSpace only uses
-// emails marked verified="true", preferring primary="true", so a mock email
-// without those attributes leaves new users unable to log in.
+// (no Accept header, so XML) and checks the fields it reads. DSpace 9.4 takes
+// the first email; later DSpace (main) uses only emails marked
+// verified="true", preferring primary="true". The seeded email suits both.
 func TestGetPersonXMLForDSpace(t *testing.T) {
 	orcid := "0000-0001-2345-6789"
 	req := httptest.NewRequest("GET", "/v3.0/"+orcid+"/person", nil)
@@ -92,7 +92,12 @@ func TestGetPersonXMLForDSpace(t *testing.T) {
 		t.Errorf("Expected lowercase visibility \"public\", got %q", person.Name.Visibility)
 	}
 
-	// Same selection as DSpace's OrcidAuthenticationBean.getEmail.
+	// DSpace 9.4's OrcidAuthenticationBean.getEmail takes the first email.
+	if person.Emails == nil || len(person.Emails.Emails) == 0 || person.Emails.Emails[0].Email != "sofia.garcia@mock.edu" {
+		t.Errorf("Expected sofia.garcia@mock.edu as the first email, got %+v", person.Emails)
+	}
+
+	// Later DSpace (main) keeps only verified emails and prefers the primary.
 	var chosen string
 	if person.Emails != nil {
 		for _, e := range person.Emails.Emails {

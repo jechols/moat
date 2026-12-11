@@ -80,8 +80,9 @@ mean Sofia Garcia (`0000-0001-2345-6789`). Nothing checks bearer tokens.
 work, `123456`, whose source is the person. Only those ORCIDs resolve for
 `record`, `person`, `works`, `employments` and `work`; any other ORCID gets a
 404. Search returns one fixed result, or a 500 if `q` contains "error". Seed
-emails are `verified="true"` and `primary="true"`: DSpace's ORCID login ignores
-unverified emails, so without those attributes new users can't log in.
+emails are `verified="true"` and `primary="true"`. DSpace 9.4's ORCID login
+takes the first email whatever its flags, but DSpace after 9.x (main) ignores
+unverified emails, so without those attributes new users couldn't log in.
 
 **Works are stored; employments aren't.** `workStore` (in `works.go`) holds
 each person's works in memory, guarded by `storeMutex`; `/works` and `/record`

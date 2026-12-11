@@ -77,9 +77,9 @@ type Emails struct {
 	Emails           []*Email `xml:"http://www.orcid.org/ns/email email" json:"email"`
 }
 
-// Email is one address on a record. DSpace (and other clients) only trust
-// addresses marked verified, and prefer the one marked primary, so mock data
-// should set both.
+// Email is one address on a record. DSpace 9.4's ORCID login takes the first
+// address, but later DSpace (and other clients) only trust addresses marked
+// verified and prefer the one marked primary, so mock data should set both.
 type Email struct {
 	Visibility       string  `xml:"visibility,attr,omitempty" json:"visibility,omitempty"`
 	PutCode          *int64  `xml:"put-code,attr,omitempty" json:"put-code"`
