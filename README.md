@@ -31,8 +31,17 @@ What it does:
   `client_credentials`) get Sofia Garcia's token.
 - `GET /v3.0/{orcid}/record`, `/person`, `/works` and `/employments` work for
   the seeded people; other ORCID iDs get a 404.
-- `work` and `employment` accept GET, POST, PUT and DELETE for any ORCID iD and
-  answer the way ORCID does, but nothing is saved.
+- `POST /v3.0/{orcid}/work` adds a work (XML or JSON) to a seeded person's
+  record, so it shows up in `/works`, `/record` and `/work/{putCode}`. MOAT
+  checks each work the way ORCID does, and refuses a bad one with ORCID's
+  status and error code: no title, an unknown work type, no external
+  identifier with relationship `self`, a duplicate of one you already added,
+  an abstract over 5000 characters, and so on. `PUT` and `DELETE` work on
+  works added through the API. Each person also starts with one work they
+  "added themselves" on ORCID, which you can read but not change (403, as in
+  ORCID). Works are kept in memory, so restarting MOAT clears them.
+- `employment` accepts GET, POST, PUT and DELETE for any ORCID iD and answers
+  the way ORCID does, but nothing is saved.
 - `GET /v3.0/search` returns one fixed result (or a 500 if `q` contains
   "error").
 
@@ -68,3 +77,26 @@ The first time someone signs in, DSpace registers them (if self-registration
 is on) with their mock email, such as `sofia.garcia@mock.edu`. After that it
 finds them by ORCID iD. To test a first-time login again, pick someone who
 hasn't signed in yet.
+
+### Pushing works (such as theses) to ORCID
+
+DSpace's ORCID synchronization is off by default; turn it on with
+`orcid.synchronization-enabled = true`. Connecting a researcher profile to
+ORCID uses the same login page. DSpace then pushes publications as ORCID works:
+
+- Each work is identified by the item's handle (an external ID of type
+  `handle`, relationship `self`), and the handle URL becomes the work's `url`.
+- The work type comes from `dc.type`, mapped by
+  `config/crosswalks/orcid/mapConverter-dspace-to-orcid-publication-type.properties`.
+  `Thesis` maps to `dissertation-thesis`. A `dc.type` that isn't in that file
+  becomes `undefined`, which ORCID accepts, so check the type of what arrives.
+- To see what arrived, open `/v3.0/{orcid}/works` or `/v3.0/{orcid}/work/{putCode}`
+  in a browser. MOAT's log shows each request's body, so you can see exactly
+  what DSpace sent. If MOAT refuses a work, DSpace records ORCID's error
+  message in its ORCID queue history.
+- DSpace can also push profile details (`/address`, `/other-names`,
+  `/researcher-urls`, `/external-identifiers`, `/keywords`) and projects
+  (`/funding`). MOAT doesn't mock those, so they fail with a 404.
+- After a restart, MOAT has forgotten the works. DSpace still has their
+  put-codes, so its updates get a 404, recorded as an error. Its deletes
+  count a 404 as already deleted.
