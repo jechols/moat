@@ -55,8 +55,8 @@ func TestLoginPageOffersEachSeededPerson(t *testing.T) {
 			t.Errorf("Link for %s goes to %s, want https://app.example/cb", p.orcid, link)
 		}
 		q := link.Query()
-		if q.Get("code") != codePrefix+p.orcid {
-			t.Errorf("Link for %s has code %q", p.orcid, q.Get("code"))
+		if !strings.HasPrefix(q.Get("code"), codePrefix+p.orcid+".") {
+			t.Errorf("Link for %s has code %q, want one naming them and carrying the scope", p.orcid, q.Get("code"))
 		}
 		if q.Get("state") != "a b&c" || q.Get("redirectUrl") != "https://app.example/home" {
 			t.Errorf("Link for %s lost state or the redirect URI's query: %s", p.orcid, link)
@@ -208,6 +208,10 @@ func TestHandleTokenRejectsUnknownCredentials(t *testing.T) {
 		{"grant_type": {"authorization_code"}, "code": {"mock-auth-code-9999-9999-9999-9999"}},
 		{"grant_type": {"authorization_code"}},
 		{"grant_type": {"refresh_token"}, "refresh_token": {"made-up"}},
+		// A scope that isn't base64url, or that is empty.
+		{"grant_type": {"authorization_code"}, "code": {"mock-auth-code-0000-0003-3003-4004.L2F1d/Gh"}},
+		{"grant_type": {"authorization_code"}, "code": {"mock-auth-code-0000-0003-3003-4004."}},
+		{"grant_type": {"authorization_code"}, "code": {"mock-auth-code-9999-9999-9999-9999.L2F1dGhlbnRpY2F0ZQ"}},
 	} {
 		status, body := postToken(t, form)
 		if status != http.StatusBadRequest || body["error"] != "invalid_grant" {
@@ -235,5 +239,115 @@ func TestLoginFlow(t *testing.T) {
 	person := getJSON(t, "/v3.0/"+token["orcid"].(string)+"/person")
 	if got := jsonAt(person, "name", "given-names", "value"); got != "John" {
 		t.Errorf("Expected John's person record, got given-names %v", got)
+	}
+}
+
+// TestTokenScope checks that a token grants the scope that was asked for.
+func TestTokenScope(t *testing.T) {
+	code := func(scope string) url.Values {
+		return url.Values{"grant_type": {"authorization_code"}, "code": {credential(codePrefix, "0000-0003-3003-4004", scope)}}
+	}
+	tests := []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"code carrying a scope", code("/read-limited"), "/read-limited"},
+		{"scope spacing is normalized", code("  /authenticate\t/activities/update "), "/authenticate /activities/update"},
+		{"code without a scope", code(""), defaultScope},
+		{"legacy code", url.Values{"grant_type": {"authorization_code"}, "code": {legacyCode}}, defaultScope},
+		{"refresh token carrying a scope", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {credential(refreshTokenPrefix, "0000-0003-3003-4004", "/activities/update")}}, "/activities/update"},
+		{"client credentials, as DSpace asks", url.Values{"grant_type": {"client_credentials"}, "scope": {"/read-public"}}, "/read-public"},
+		{"client credentials, no scope", url.Values{"grant_type": {"client_credentials"}}, defaultScope},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, body := postToken(t, tt.form)
+			if status != http.StatusOK || body["scope"] != tt.want {
+				t.Errorf("Expected 200 with scope %q, got %d %v", tt.want, status, body)
+			}
+		})
+	}
+}
+
+// TestDSpaceProfileConnection follows DSpace's "connect to ORCID" flow on a
+// researcher profile: the browser is sent to /oauth/authorize, the backend
+// trades the code for a token (and stores its scope, which the UI compares
+// with orcid.scope), and disconnecting revokes the token.
+func TestDSpaceProfileConnection(t *testing.T) {
+	// DSpace's default orcid.scope, which differs from MOAT's defaultScope.
+	const requested = "/authenticate /read-limited /activities/update /person/update"
+	// The UI percent-encodes its route and puts it after the origin
+	// unescaped, so redirect_uri decodes (once) to a path starting "//". ORCID
+	// sends the browser back there, and so does MOAT.
+	authorize := "/oauth/authorize?client_id=APP-MOAT" +
+		"&redirect_uri=http://localhost:8080/%2Fentities%2Fperson%2Fabc-123%2Forcid" +
+		"&response_type=code&scope=/authenticate%20/read-limited%20/activities/update%20/person/update"
+
+	t.Run("login page", func(t *testing.T) {
+		req := httptest.NewRequest("GET", authorize, nil)
+		w := httptest.NewRecorder()
+		setupRouter().ServeHTTP(w, req)
+		if !strings.Contains(w.Body.String(), "<code>"+requested+"</code>") {
+			t.Errorf("Expected the login page to show the requested scope, got %s", w.Body.String())
+		}
+	})
+
+	t.Setenv(autoLoginEnv, "0000-0002-1001-2002")
+	req := httptest.NewRequest("GET", authorize, nil)
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusFound || !strings.HasPrefix(loc, "http://localhost:8080//entities/person/abc-123/orcid?code=") {
+		t.Fatalf("Expected a redirect to the profile's ORCID page, got %d %q", w.Code, loc)
+	}
+	u, _ := url.Parse(loc)
+	if u.Query().Has("state") {
+		t.Errorf("No state was sent, but the redirect has one: %s", loc)
+	}
+
+	// DSpace sends no redirect_uri with the code.
+	status, token := postToken(t, url.Values{
+		"code":          {u.Query().Get("code")},
+		"grant_type":    {"authorization_code"},
+		"client_id":     {"APP-MOAT"},
+		"client_secret": {"secret"},
+	})
+	if status != http.StatusOK || token["orcid"] != "0000-0002-1001-2002" || token["scope"] != requested {
+		t.Fatalf("Expected John Smith's token with scope %q, got %d %v", requested, status, token)
+	}
+
+	status, refreshed := postToken(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token["refresh_token"].(string)}})
+	if status != http.StatusOK || refreshed["scope"] != requested {
+		t.Errorf("Expected a refreshed token to keep scope %q, got %d %v", requested, status, refreshed)
+	}
+
+	w = postRevoke(t, url.Values{"client_id": {"APP-MOAT"}, "client_secret": {"secret"}, "token": {token["access_token"].(string)}})
+	if w.Code != http.StatusOK || w.Body.Len() != 0 {
+		t.Errorf("Expected revoke to answer 200 with no body, got %d %q", w.Code, w.Body.String())
+	}
+}
+
+func postRevoke(t *testing.T, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/oauth/revoke", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	setupRouter().ServeHTTP(w, req)
+	return w
+}
+
+func TestRevoke(t *testing.T) {
+	// As RFC 7009 says, a token the server doesn't know is still "revoked".
+	if w := postRevoke(t, url.Values{"token": {"made-up"}}); w.Code != http.StatusOK {
+		t.Errorf("Expected 200 for any token, got %d %s", w.Code, w.Body.String())
+	}
+
+	w := postRevoke(t, url.Values{"client_id": {"APP-MOAT"}})
+	var body map[string]string
+	json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != http.StatusBadRequest || body["error"] != "invalid_request" {
+		t.Errorf("Expected 400 invalid_request with no token, got %d %s", w.Code, w.Body.String())
 	}
 }

@@ -26,9 +26,12 @@ What it does:
   sent back to `redirect_uri` with a code for that person (and your `state`).
   The first person, Sofia Garcia, has focus, so Enter picks her. With
   `MOAT_AUTO_LOGIN` set, there is no page: you go straight back as that person.
-- `POST /oauth/token` returns a token for whoever the code is for. An unknown
-  code gets ORCID's `invalid_grant` error. Other grant types (like
-  `client_credentials`) get Sofia Garcia's token.
+- `POST /oauth/token` returns a token for whoever the code is for, granting
+  the `scope` asked for at `/oauth/authorize` (refreshed tokens keep it). An
+  unknown code gets ORCID's `invalid_grant` error. Other grant types (like
+  `client_credentials`) get Sofia Garcia's token, with the scope they ask for.
+- `POST /oauth/revoke` answers 200 for any token. Tokens aren't checked
+  anywhere, so there's nothing to revoke.
 - `GET /v3.0/{orcid}/record`, `/person`, `/works` and `/employments` work for
   the seeded people; other ORCID iDs get a 404.
 - `POST /v3.0/{orcid}/work` adds a work (XML or JSON) to a seeded person's
@@ -71,7 +74,8 @@ The authorize URL is opened by the **browser**, but the token and API URLs are
 called by the **DSpace backend**. If those see MOAT under different hostnames
 (for example, a Docker service name that only resolves inside the Docker
 network), set `orcid.authorize-url` to an address the browser can reach, and
-`orcid.token-url` and `orcid.api-url` to one the backend can reach.
+`orcid.token-url`, `orcid.revoke-url`, `orcid.api-url` and `orcid.public-url`
+to one the backend can reach.
 
 The first time someone signs in, DSpace registers them (if self-registration
 is on) with their mock email, such as `sofia.garcia@mock.edu`. After that it
@@ -82,8 +86,11 @@ hasn't signed in yet.
 
 These notes come from DSpace 9.4's code. DSpace's ORCID synchronization is
 off by default; turn it on with `orcid.synchronization-enabled = true`.
-Connecting a researcher profile to ORCID uses the same login page. DSpace then
-pushes publications as ORCID works:
+Connecting a researcher profile to ORCID uses the same login page. DSpace
+stores the scope MOAT grants, which is whatever it asked for, so the profile's
+ORCID tab won't warn about missing scopes. Disconnecting calls
+`orcid.revoke-url` (by default `/oauth/revoke` under `orcid.domain-url`).
+Once connected, DSpace pushes publications as ORCID works:
 
 - Each work is identified by the item's handle (an external ID of type
   `handle`, relationship `self`), and the handle URL becomes the work's `url`.

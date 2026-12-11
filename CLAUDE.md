@@ -57,7 +57,7 @@ which strict parsers such as JAXB reject. `assertORCIDXML` in `main_test.go`
 catches that.
 
 **Endpoints** (see `setupRouter` for the full list): `POST /oauth/token`,
-`GET /oauth/authorize`, `GET /v3.0/{orcid}/record`, `GET /v3.0/{orcid}/person`,
+`GET /oauth/authorize`, `POST /oauth/revoke`, `GET /v3.0/{orcid}/record`, `GET /v3.0/{orcid}/person`,
 `GET /v3.0/{orcid}/works`, `GET /v3.0/{orcid}/employments`, GET/POST/PUT/DELETE
 for `work` and `employment`, and `GET /v3.0/search`. DSpace also pushes to
 `address`, `other-names`, `researcher-urls`, `external-identifiers`,
@@ -67,13 +67,20 @@ for `work` and `employment`, and `GET /v3.0/search`. DSpace also pushes to
 `redirect_uri` (script schemes are refused, since it becomes a link). It shows
 a login page with one link per seeded person; each link is the redirect URI
 plus `code=mock-auth-code-{orcid}` and any `state`, appended to the redirect
-URI's own query string. Setting `MOAT_AUTO_LOGIN` to a seeded ORCID iD skips
-the page and redirects at once (MOAT won't start if it isn't seeded).
-`/oauth/token` reads the person from the code (or from
-`mock-refresh-token-{orcid}` for refresh grants) and answers with
-`invalid_grant` for one it doesn't know. The pre-login-page fixed values
+URI's own query string. If a `scope` was requested, the code carries it after
+a dot, base64url-encoded (`credential` builds codes and tokens), so the token
+can grant it: DSpace stores the token's scope on the profile, and its UI warns
+when that lacks any scope it asked for. Setting `MOAT_AUTO_LOGIN` to a seeded
+ORCID iD skips the page and redirects at once (MOAT won't start if it isn't
+seeded). `/oauth/token` reads the person and scope from the code (or from the
+refresh token, `mock-refresh-token-{orcid}[.{scope}]`, for refresh grants) and
+answers with `invalid_grant` for one it doesn't know. A credential with no
+scope gets `defaultScope`. The pre-login-page fixed values
 `mock-auth-code-12345` and `mock-refresh-token-67890`, and any other grant type,
-mean Sofia Garcia (`0000-0001-2345-6789`). Nothing checks bearer tokens.
+mean Sofia Garcia (`0000-0001-2345-6789`); other grants get the `scope` form
+field they send. Nothing checks bearer tokens, so `POST /oauth/revoke`
+(DSpace calls it when a profile is disconnected from ORCID) answers 200 with no
+body for any token.
 
 **Seed data.** `init()` builds a record for each of the six `seedPeople` with
 `createMockRecord` (without works), and `seedWorkStore` gives each person one

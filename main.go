@@ -107,6 +107,7 @@ func setupRouter() http.Handler {
 	// 1. OAuth Token Endpoint
 	mux.HandleFunc("POST /oauth/token", handleToken)
 	mux.HandleFunc("GET /oauth/authorize", handleAuthorize)
+	mux.HandleFunc("POST /oauth/revoke", handleRevoke)
 
 	// 2. Record Retrieval (Public & Member)
 	mux.HandleFunc("GET /v3.0/{orcid}/record", handleGetRecord)

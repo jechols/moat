@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -11,7 +12,10 @@ import (
 )
 
 // Authorization codes and tokens name the ORCID iD they were issued for, so
-// /oauth/token can tell who signed in on the login page.
+// /oauth/token can tell who signed in on the login page. When a scope was
+// requested, they carry it too, after a dot, base64url-encoded (codes go
+// through several URL decoders, so they keep to URL-safe characters):
+// mock-auth-code-{orcid}.{scope}. See credential.
 const (
 	codePrefix         = "mock-auth-code-"
 	accessTokenPrefix  = "mock-access-token-"
@@ -22,6 +26,10 @@ const (
 	legacyCode         = "mock-auth-code-12345"
 	legacyRefreshToken = "mock-refresh-token-67890"
 	defaultORCID       = "0000-0001-2345-6789"
+
+	// defaultScope is granted when no scope was requested (or a code or
+	// token doesn't carry one).
+	defaultScope = "/authenticate /read-limited /activities/update"
 )
 
 // autoLoginEnv names the environment variable that skips the login page: set
@@ -51,28 +59,52 @@ func seedPerson(orcid string) (person seed, ok bool) {
 	return seed{}, false
 }
 
-// orcidFromCredential returns the seeded ORCID iD that a code or refresh
-// token names.
-func orcidFromCredential(value, prefix, legacy string) (string, bool) {
-	if value == legacy {
-		return defaultORCID, true
-	}
-	orcid, found := strings.CutPrefix(value, prefix)
-	if !found {
-		return "", false
-	}
-	_, ok := seedPerson(orcid)
-	return orcid, ok
+// normalizeScope joins a scope list with single spaces. ORCID returns the
+// scope that way, and DSpace splits it on single spaces.
+func normalizeScope(scope string) string {
+	return strings.Join(strings.Fields(scope), " ")
 }
 
-func tokenFor(orcid string) TokenResponse {
+// credential builds a code or token for orcid that carries scope, if any.
+func credential(prefix, orcid, scope string) string {
+	scope = normalizeScope(scope)
+	if scope == "" {
+		return prefix + orcid
+	}
+	return prefix + orcid + "." + base64.RawURLEncoding.EncodeToString([]byte(scope))
+}
+
+// orcidFromCredential returns the seeded ORCID iD that a code or refresh
+// token names, and the scope it carries (or defaultScope).
+func orcidFromCredential(value, prefix, legacy string) (orcid, scope string, ok bool) {
+	if value == legacy {
+		return defaultORCID, defaultScope, true
+	}
+	rest, found := strings.CutPrefix(value, prefix)
+	if !found {
+		return "", "", false
+	}
+	orcid, encoded, hasScope := strings.Cut(rest, ".")
+	scope = defaultScope
+	if hasScope {
+		decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+		if err != nil || normalizeScope(string(decoded)) == "" {
+			return "", "", false
+		}
+		scope = normalizeScope(string(decoded))
+	}
+	_, ok = seedPerson(orcid)
+	return orcid, scope, ok
+}
+
+func tokenFor(orcid, scope string) TokenResponse {
 	p, _ := seedPerson(orcid)
 	return TokenResponse{
-		AccessToken:  accessTokenPrefix + orcid,
+		AccessToken:  credential(accessTokenPrefix, orcid, scope),
 		TokenType:    "bearer",
-		RefreshToken: refreshTokenPrefix + orcid,
+		RefreshToken: credential(refreshTokenPrefix, orcid, scope),
 		ExpiresIn:    631138518, // ~20 years, as ORCID issues
-		Scope:        "/read-limited /activities/update",
+		Scope:        scope,
 		Name:         p.given + " " + p.family,
 		ORCID:        orcid,
 	}
@@ -84,28 +116,47 @@ func handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	orcid := defaultORCID
+	orcid, scope := defaultORCID, defaultScope
+	var ok bool
 	switch r.Form.Get("grant_type") {
 	case "authorization_code":
 		code := r.Form.Get("code")
-		var ok bool
-		if orcid, ok = orcidFromCredential(code, codePrefix, legacyCode); !ok {
+		if orcid, scope, ok = orcidFromCredential(code, codePrefix, legacyCode); !ok {
 			writeOAuthError(w, "invalid_grant", "Invalid authorization code: "+code)
 			return
 		}
 	case "refresh_token":
 		token := r.Form.Get("refresh_token")
-		var ok bool
-		if orcid, ok = orcidFromCredential(token, refreshTokenPrefix, legacyRefreshToken); !ok {
+		if orcid, scope, ok = orcidFromCredential(token, refreshTokenPrefix, legacyRefreshToken); !ok {
 			writeOAuthError(w, "invalid_grant", "Invalid refresh token: "+token)
 			return
 		}
+	default:
+		// Other grants (client_credentials, or none) get Sofia's token, as
+		// before, with the scope they ask for (DSpace asks for /read-public).
+		if requested := normalizeScope(r.Form.Get("scope")); requested != "" {
+			scope = requested
+		}
 	}
-	// Other grants (client_credentials, or none) get Sofia's token, as before.
 
 	// Token endpoint always returns JSON
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(tokenFor(orcid))
+	json.NewEncoder(w).Encode(tokenFor(orcid, scope))
+}
+
+// handleRevoke answers ORCID's token revocation endpoint, which DSpace calls
+// when a profile is disconnected from ORCID. Nothing checks tokens, so there
+// is nothing to forget: as in RFC 7009, any token gets 200 with no body.
+func handleRevoke(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		writeOAuthError(w, "invalid_request", "Unreadable form body")
+		return
+	}
+	if r.Form.Get("token") == "" {
+		writeOAuthError(w, "invalid_request", "Missing token")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 // writeOAuthError sends an OAuth 2.0 error (RFC 6749 section 5.2), as
@@ -134,12 +185,12 @@ func parseRedirectURI(raw string) (*url.URL, error) {
 }
 
 // authRedirect is where to send the browser after orcid signs in: the
-// redirect URI with code (and state) added. The redirect URI may already have
+// redirect URI with code (carrying scope) and state added. The redirect URI may already have
 // a query string, which must be kept (RFC 6749 section 3.1.2), so the new
 // parameters are appended to it.
-func authRedirect(redirectURI *url.URL, orcid, state string) string {
+func authRedirect(redirectURI *url.URL, orcid, scope, state string) string {
 	target := *redirectURI
-	params := url.Values{"code": {codePrefix + orcid}}
+	params := url.Values{"code": {credential(codePrefix, orcid, scope)}}
 	if state != "" {
 		params.Set("state", state)
 	}
@@ -157,21 +208,21 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	state := query.Get("state")
+	scope, state := query.Get("scope"), query.Get("state")
 
 	if orcid := os.Getenv(autoLoginEnv); orcid != "" {
 		if _, ok := seedPerson(orcid); !ok {
 			http.Error(w, autoLoginEnv+" is not a seeded ORCID iD: "+orcid, http.StatusInternalServerError)
 			return
 		}
-		http.Redirect(w, r, authRedirect(redirectURI, orcid, state), http.StatusFound)
+		http.Redirect(w, r, authRedirect(redirectURI, orcid, scope, state), http.StatusFound)
 		return
 	}
 
 	page := loginPage{
 		RedirectURI: query.Get("redirect_uri"),
 		ClientID:    query.Get("client_id"),
-		Scope:       query.Get("scope"),
+		Scope:       normalizeScope(scope),
 	}
 	for _, p := range seedPeople {
 		page.People = append(page.People, loginChoice{
@@ -179,7 +230,7 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			ORCID: p.orcid,
 			// parseRedirectURI has ruled out script schemes, so the link is
 			// safe to use even when html/template wouldn't know its scheme.
-			URL: template.URL(authRedirect(redirectURI, p.orcid, state)),
+			URL: template.URL(authRedirect(redirectURI, p.orcid, scope, state)),
 		})
 	}
 
